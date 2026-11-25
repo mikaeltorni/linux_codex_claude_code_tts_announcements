@@ -1,12 +1,32 @@
-# Linux Codex/Claude Code TTS Announcements — Linux TTS Hooks for AI Coding Agents
+# Linux Codex/Claude Code TTS Announcements — Linux TTS hook engine
 
-[![Last commit: Oct 21, 2026](https://img.shields.io/badge/Last%20commit-Oct%2021%2C%202026-blue?style=flat-square)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/commits/master) [![Commit activity: active this month](https://img.shields.io/badge/Commit%20activity-active%20this%20month-brightgreen?style=flat-square)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/graphs/commit-activity) [![Issues: 0 open](https://img.shields.io/badge/Issues-0%20open-lightgrey?style=flat-square)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/issues)
+[![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/commits/master)
+[![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/graphs/commit-activity)
+[![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/issues)
 
-Linux Codex/Claude Code TTS Announcements is a Linux TTS hook engine that speaks lifecycle updates for developers using coding agents. Its standalone **`agent-tts`** engine and notify hooks support **Codex**, **Claude Code**, **Cline**, and **Grok**; Kokoro synthesis and audio playback run locally on Linux.
+Linux Codex/Claude Code TTS Announcements is a Linux TTS hook engine that speaks lifecycle updates for developers using coding agents.
+
+Use the standalone `agent-tts` CLI for Linux speech playback, or enable hooks for coding-agent events.
+
+[Installation guide](#quick-start) · [MT Stack project guide](https://github.com/mikaeltorni/mt_stack#related-linux-setup-projects) · [MIT License](LICENSE.md)
+
+## Inspect the installer components
+
+On Ubuntu, list the installer components and their defaults before choosing what to install.
+
+```bash
+git clone https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements.git
+cd linux_codex_claude_code_tts_announcements
+bash install.sh --list-components
+```
+
+The catalog gives the component ID, label, and default state for each selection.
+
+Its standalone **`agent-tts`** engine and notify hooks support **Codex**, **Claude Code**, **Cline**, and **Grok**; Kokoro synthesis and audio playback run locally on Linux.
 
 ![Flow diagram showing Codex CLI, Claude Code, Cline, and Grok events passing through agent-tts and Kokoro to Linux audio playback.](docs/social-card.png)
 
-Part of [installation_scripts](https://github.com/mikaeltorni/installation_scripts). The Python speech engine is largely portable, but the audio playback backend is Linux-specific; Windows and macOS playback are untested.
+Part of `installation_scripts`. The Python speech engine is largely portable, but the audio playback backend is Linux-specific; Windows and macOS playback are untested.
 
 **Contents:** [Quick start](#quick-start) · [Features](#linux-tts-features-for-coding-agents) · [Configuration](#configuration-linux-tts-voices-and-playback) · [Installation](#installing-linux-tts-hooks) · [Troubleshooting](#troubleshooting-linux-tts-playback) · [FAQ](#frequently-asked-questions-about-linux-tts-hooks) · [Contributing](#contributing) · [License](#license-and-disclaimer)
 
@@ -68,8 +88,7 @@ Center then configures the engine, voice categories, and hooks as part of its
 own install. Installing this repository on its own works too — its `install.sh`
 sets up the engine and hooks independently.
 
-See the full cross-repository map in
-[installation_scripts/DEPENDENCIES.md](https://github.com/mikaeltorni/installation_scripts/blob/master/DEPENDENCIES.md).
+See the [public MT Stack project guide](https://github.com/mikaeltorni/mt_stack#related-linux-setup-projects) for standalone installation options.
 
 ## Linux TTS features for coding agents
 
