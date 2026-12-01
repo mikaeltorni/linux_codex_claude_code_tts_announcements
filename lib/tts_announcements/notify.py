@@ -879,21 +879,26 @@ def handle_grok_native(payload: dict[str, Any], event: str) -> int:
     Returns: zero after dispatch or suppression.
     """
     print(f"payload_keys={list(payload)}, event={event}", file=sys.stderr)
-    if payload.get("subagentId") or payload.get("agentId"):
+    event = event.replace("_", "").casefold()
+    if (os.environ.get("CODEX_AGENT_KIND") == "claude"
+            or payload.get("subagentId") or payload.get("agentId")
+            or (event == "stop" and payload.get("reason") not in {None, "", "end_turn"})):
+        # Grok also loads Claude's global file and emits an observer Stop on
+        # session teardown. The native prompt and end own the tracked turn.
         print(0, file=sys.stderr)
         return 0
     context = context_for(payload, "grok")
-    turn = str(payload.get("turnId") or payload.get("turn_id") or "")
+    turn = str(payload.get("promptId") or payload.get("turnId") or payload.get("turn_id") or "")
     feature = runtime_feature_key(str(payload.get("sessionId") or os.environ.get("GROK_SESSION_ID", "")))
-    if event == "UserPromptSubmit":
+    if event == "userpromptsubmit":
         prompt = str(payload.get("prompt") or "")
         if not notify_turn_start(prompt, turn):
             announce("start", context, feature_key=feature)
         update_title(prompt, context, feature_key=feature)
-    elif event in {"Stop", "StopFailure", "StopCancelled"}:
-        if not notify_turn_complete(int(event != "Stop"), turn) and event == "Stop":
+    elif event in {"stop", "stopfailure", "stopcancelled"}:
+        if not notify_turn_complete(int(event != "stop"), turn) and event == "stop":
             announce("finish", context, feature_key=feature)
-    elif event == "Notification" and payload.get("notificationType") == "permission_prompt":
+    elif event == "notification" and payload.get("notificationType") == "permission_prompt":
         clarify(context, str(payload.get("message") or "Grok needs your attention"))
     print(0, file=sys.stderr)
     return 0
@@ -913,22 +918,17 @@ def detach_codex_hook(argv: list[str], payload: dict[str, Any], event: str) -> b
     text is clipped before every downstream tracker call, so doing it here
     preserves behavior while avoiding ``E2BIG`` for pasted files or transcripts.
 
-    Args:
-        argv: Current notifier argument vector; ``argv[0]`` identifies the
-            installed entrypoint the worker must execute.
-        payload: Decoded Codex lifecycle payload to process in the worker.
-        event: Normalized lifecycle event name used for diagnostics.
-
-    Returns:
-        bool: ``True`` when the worker started. ``False`` on launch failure so
-        the caller can fall back to foreground handling instead of losing TTS.
+    Parameters: argv - current notifier arguments; payload - decoded lifecycle hook;
+        event - provider event name.
+    Returns: whether the worker started successfully.
     """
+    print(f"argv_count={len(argv)} payload_keys={list(payload)} event={event}", file=sys.stderr)
     child_env = os.environ.copy()
     child_env[CODEX_HOOK_BACKGROUND_ENV] = "1"
     entrypoint = str(Path(argv[0]).expanduser().resolve())
     background_payload = dict(payload)
     prompt = background_payload.get("prompt")
-    if event == "UserPromptSubmit" and isinstance(prompt, str):
+    if event.replace("_", "").casefold() == "userpromptsubmit" and isinstance(prompt, str):
         clipped_prompt = clip_text(prompt)
         background_payload["prompt"] = clipped_prompt
         if clipped_prompt != prompt:
@@ -952,11 +952,13 @@ def detach_codex_hook(argv: list[str], payload: dict[str, Any], event: str) -> b
             f"failed to detach Codex {event} worker: {exc}",
             component=LOG_COMPONENT,
         )
+        print(False, file=sys.stderr)
         return False
     log.info(
         f"detached Codex {event} worker pid={child.pid}",
         component=LOG_COMPONENT,
     )
+    print(True, file=sys.stderr)
     return True
 
 
@@ -976,9 +978,9 @@ def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
         result = handle_grok()
     else:
         payload = parse_payload(argv, stdin_text=stdin_text)
-        grok_event = os.environ.get("GROK_HOOK_EVENT", "") if payload else ""
+        grok_event = (os.environ.get("GROK_HOOK_EVENT") or payload.get("hookEventName", "")) if payload else ""
         if grok_event:
-            if (grok_event != "Notification" and os.environ.get(CODEX_HOOK_BACKGROUND_ENV) != "1"
+            if (grok_event.casefold() != "notification" and os.environ.get(CODEX_HOOK_BACKGROUND_ENV) != "1"
                     and detach_codex_hook(argv, payload, grok_event)):
                 result = 0
             else:
