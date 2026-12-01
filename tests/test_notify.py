@@ -395,7 +395,12 @@ def test_context_uses_claude_code_tts_voice_alias(monkeypatch):
 
 
 def test_tracker_managed_lifecycle_hooks_do_not_duplicate_voices(monkeypatch):
-    """ACC-managed Claude/Cline/Grok children skip native start/end hook speech."""
+    """Forward tracked lifecycle events without independent duplicate speech.
+
+    Parameters: monkeypatch - isolated environment and tracker calls.
+    Returns: None.
+    """
+    print(f"monkeypatch={monkeypatch}")
     calls = []
     tracker_calls = []
     monkeypatch.setenv("ATTS_LIFECYCLE_TRACKED", "1")
@@ -411,9 +416,13 @@ def test_tracker_managed_lifecycle_hooks_do_not_duplicate_voices(monkeypatch):
     notify.handle_grok({"GROK_EVENT": "turn_complete"})
 
     assert calls == []
-    # The per-turn Claude Stop is forwarded to the tracker instead of spoken
-    # natively, so tracked interactive sessions still announce each finish.
-    assert tracker_calls == [["turn-complete", "--status", "0", "--token", "claude-1-1"]]
+    assert tracker_calls == [
+        ["turn-complete", "--status", "0", "--token", "claude-1-1"],
+        ["turn-start", "--token", "claude-1-1"],
+        ["turn-complete", "--status", "0", "--token", "claude-1-1"],
+        ["turn-complete", "--status", "0", "--token", "claude-1-1"],
+    ]
+    print(None)
 
 
 def test_tracker_managed_claude_stop_falls_back_without_run_token(monkeypatch):

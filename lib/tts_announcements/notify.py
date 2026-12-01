@@ -114,17 +114,20 @@ def append_log(message: str, home: Path | None = None) -> None:
 
 
 def tracker_path() -> Path:
-    """Return the preferred ``codex-agent-tracker`` executable path.
+    """Resolve the tracker command for native and Python entrypoints.
 
-    Returns:
-        Path: ``~/.local/bin/codex-agent-tracker`` when that file exists,
-        otherwise the bare command name ``codex-agent-tracker`` to be resolved
-        via ``PATH``.
+    Parameters: none.
+    Returns: the explicit override, installed launcher, or PATH command.
     """
+    print("parameters=none", file=sys.stderr)
+    override = os.environ.get("CODEX_AGENT_TRACKER")
     local = Path.home() / ".local/bin/codex-agent-tracker"
-    if local.is_file():
-        return local
-    return Path("codex-agent-tracker")
+    if override:
+        result = Path(override).expanduser()
+    else:
+        result = local if local.is_file() else Path("codex-agent-tracker")
+    print(result, file=sys.stderr)
+    return result
 
 
 def run_tracker(args: list[str]) -> bool:
@@ -614,12 +617,10 @@ def transcript_prompt(transcript_path: str) -> str:
 def handle_codex(payload: dict[str, Any]) -> int:
     """Handle Codex lifecycle hooks and ignore unsafe legacy completion callbacks.
 
-    Args:
-        payload: Decoded Codex notify JSON object.
-
-    Returns:
-        int: Always ``0`` (hook exit code; notify hooks never fail the run).
+    Parameters: payload - decoded Codex-family lifecycle event.
+    Returns: zero after dispatch or suppression.
     """
+    print(f"payload_keys={list(payload)}", file=sys.stderr)
     event = normalize_text(str(payload.get("hook_event_name") or payload.get("type") or ""))
     turn_id = normalize_text(str(payload.get("turn_id", "")))
     context = context_for(payload, "codex")
@@ -632,14 +633,11 @@ def handle_codex(payload: dict[str, Any]) -> int:
     )
     if event == "UserPromptSubmit":
         prompt = str(payload.get("prompt", ""))
-        if not (lifecycle_is_tracker_managed() and notify_turn_start(prompt, turn_id)):
+        if not notify_turn_start(prompt, turn_id):
             announce("start", context, feature_key=feature_key)
         update_title(prompt, context, feature_key=feature_key)
     elif event == "Stop":
-        if not (
-            lifecycle_is_tracker_managed()
-            and notify_turn_complete(int(payload.get("status", 0) or 0), turn_id)
-        ):
+        if not notify_turn_complete(int(payload.get("status", 0) or 0), turn_id):
             announce("finish", context, feature_key=feature_key)
     elif event == "PermissionRequest":
         message = normalize_text(str(payload.get("message", "")))
@@ -649,6 +647,7 @@ def handle_codex(payload: dict[str, Any]) -> int:
         # it may fire while the same turn continues into another tool call. A
         # Stop hook is the authoritative completion signal.
         log.debug("ignoring legacy response-level completion callback", component=LOG_COMPONENT)
+    print(0, file=sys.stderr)
     return 0
 
 
@@ -756,44 +755,32 @@ def handle_cline(payload: dict[str, Any]) -> int:
     its ``ask_question`` tool, an attention prompt is spoken, matching the
     clarification behavior of Claude and Codex. Every other tool call is silent.
 
-    Args:
-        payload: Cline hook JSON. Public releases use event filenames such as
-            ``TaskStart`` while Cline 3.x payloads use ``agent_start`` names.
-
-    Returns:
-        int: Always ``0`` so TTS cannot block a Cline task.
+    Parameters: payload - decoded Cline hook event in file-hook or CLI form.
+    Returns: zero after dispatch or suppression.
     """
+    print(f"payload_keys={list(payload)}", file=sys.stderr)
     event = str(payload.get("hookName", ""))
     context = context_for(payload, "cline")
+    turn_id = str(payload.get("turn_id") or "")
+    tracked = lifecycle_is_tracker_managed()
+    started = {"TaskStart", "agent_start"}
+    resumed = {"TaskResume", "agent_resume"}
+    completed = {"TaskComplete", "agent_end"}
+    stopped = {"TaskCancel", "TaskError", "agent_abort", "agent_error"}
     log.info(
         f"Cline event={event} project={context.project_name}",
         component=LOG_COMPONENT,
     )
-    lifecycle_events = {
-        "TaskStart",
-        "TaskResume",
-        "agent_start",
-        "agent_resume",
-        "TaskComplete",
-        "TaskCancel",
-        "TaskError",
-        "agent_end",
-        "agent_abort",
-        "agent_error",
-    }
-    if lifecycle_is_tracker_managed() and event in lifecycle_events:
-        log.debug(f"skip tracker-managed Cline lifecycle event={event}", component=LOG_COMPONENT)
+    if tracked and event in started | resumed | completed | stopped:
+        if event in started:
+            notify_turn_start(turn_id=turn_id)
+        elif event in completed | stopped:
+            notify_turn_complete(int(event in stopped), turn_id)
+        print(0, file=sys.stderr)
         return 0
-    if event in {"TaskStart", "TaskResume", "agent_start", "agent_resume"}:
+    if event in started | resumed:
         announce("start", context)
-    elif event in {
-        "TaskComplete",
-        "TaskCancel",
-        "TaskError",
-        "agent_end",
-        "agent_abort",
-        "agent_error",
-    }:
+    elif event in completed | stopped:
         section = (
             payload.get("taskComplete")
             or payload.get("taskCancel")
@@ -805,6 +792,9 @@ def handle_cline(payload: dict[str, Any]) -> int:
     elif event in {"UserPromptSubmit", "prompt_submit"}:
         section = payload.get("userPromptSubmit") or {}
         prompt = str(section.get("prompt", "")) if isinstance(section, dict) else ""
+        prompt = prompt or str(payload.get("prompt") or "")
+        if tracked and prompt:
+            notify_turn_start(prompt, turn_id)
         update_title(prompt, context)
     elif event in {"PreToolUse", "tool_call"}:
         # PreToolUse fires before every tool call. Only the ask_question tool
@@ -812,9 +802,8 @@ def handle_cline(payload: dict[str, Any]) -> int:
         # silent for routine tool execution (the bash hook guard skips the
         # Python process entirely for non-attention tools).
         tool_call = payload.get("tool_call") or {}
-        if not isinstance(tool_call, dict):
-            return 0
-        if str(tool_call.get("name", "")) != "ask_question":
+        if not isinstance(tool_call, dict) or tool_call.get("name") != "ask_question":
+            print(0, file=sys.stderr)
             return 0
         tool_input = tool_call.get("input") or {}
         question = normalize_text(
@@ -822,6 +811,7 @@ def handle_cline(payload: dict[str, Any]) -> int:
         )
         default_message = f"{context.label.capitalize()} needs your attention"
         clarify(context, question or default_message)
+    print(0, file=sys.stderr)
     return 0
 
 
@@ -842,12 +832,10 @@ def handle_grok(environ: dict[str, str] | None = None) -> int:
     guide). The hook runs in the session's working directory, so ``os.getcwd``
     supplies the project path.
 
-    Args:
-        environ: Environment mapping to read; defaults to ``os.environ``.
-
-    Returns:
-        int: Always ``0`` so TTS can never fail a Grok turn.
+    Parameters: environ - optional event environment mapping.
+    Returns: zero after dispatch or suppression.
     """
+    print(f"event_environment={ {key: environ.get(key) for key in ('GROK_EVENT', 'GROK_MESSAGE', 'GROK_SESSION_ID')} if environ is not None else None}", file=sys.stderr)
     env = os.environ if environ is None else environ
     event = normalize_text(env.get("GROK_EVENT", "")).casefold()
     message = normalize_text(env.get("GROK_MESSAGE", ""))
@@ -867,7 +855,9 @@ def handle_grok(environ: dict[str, str] | None = None) -> int:
         component=LOG_COMPONENT,
     )
     if lifecycle_is_tracker_managed() and event in {"session_ready", *GROK_FINISH_EVENTS}:
-        log.debug(f"skip tracker-managed Grok lifecycle event={event}", component=LOG_COMPONENT)
+        if event in GROK_FINISH_EVENTS:
+            notify_turn_complete(int(event == "agent_error"))
+        print(0, file=sys.stderr)
         return 0
     if event == "session_ready":
         announce("start", context, feature_key=session_id)
@@ -878,6 +868,7 @@ def handle_grok(environ: dict[str, str] | None = None) -> int:
         clarify(context, message or default_message)
     else:
         log.debug(f"ignoring unmapped Grok event {event!r}", component=LOG_COMPONENT)
+    print(0, file=sys.stderr)
     return 0
 
 
@@ -945,43 +936,46 @@ def detach_codex_hook(argv: list[str], payload: dict[str, Any], event: str) -> b
 def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
     """CLI entry point for both Codex and Claude hook styles.
 
-    Args:
-        argv: Process argument vector; defaults to ``sys.argv`` when ``None``.
-        stdin_text: Optional pre-read stdin contents (used by tests); ``None``
-            reads stdin on demand.
-
-    Returns:
-        int: Process exit code, always ``0`` so a hook never fails the agent run.
+    Parameters: argv - optional process arguments including the entrypoint;
+        stdin_text - optional pre-read provider payload.
+    Returns: provider hook exit status.
     """
+    print(f"argv_count={len(argv) if argv is not None else None}, stdin_size={len(stdin_text) if stdin_text is not None else None}", file=sys.stderr)
     argv = argv if argv is not None else sys.argv
+    result = 0
     if announcements_suppressed():
-        log.debug(
-            "skip hook: ATTS_SUPPRESS_ANNOUNCEMENTS is set", component=LOG_COMPONENT
-        )
+        log.debug("skip hook: ATTS_SUPPRESS_ANNOUNCEMENTS is set", component=LOG_COMPONENT)
+    elif "--grok" in argv[1:]:
+        result = handle_grok()
+    else:
+        payload = parse_payload(argv, stdin_text=stdin_text)
+        if payload and "hookName" in payload:
+            result = handle_cline(payload)
+        elif payload:
+            kind = runtime_kind("claude", os.environ.get("CODEX_AGENT_LABEL", ""))
+            if "hook_event_name" not in payload or kind in {"codex", "api", "qwen", "openrouter", "nvidia"}:
+                result = dispatch_codex(argv, payload)
+            else:
+                result = handle_claude(payload)
+    print(result, file=sys.stderr)
+    return result
+
+
+def dispatch_codex(argv: list[str], payload: dict[str, Any]) -> int:
+    """Hand off slow lifecycle calls to a worker while delivering attention directly.
+
+    Parameters: argv - process arguments; payload - decoded Codex-family event.
+    Returns: hook exit status after dispatch or worker launch.
+    """
+    print(f"argv_count={len(argv)}, payload_keys={list(payload)}", file=sys.stderr)
+    event = normalize_text(str(payload.get("hook_event_name", "")))
+    already_detached = (
+        os.environ.get(CODEX_HOOK_BACKGROUND_ENV, "") == "1"
+        or os.environ.get(LEGACY_CODEX_STOP_BACKGROUND_ENV, "") == "1"
+    )
+    if event in {"UserPromptSubmit", "Stop"} and not already_detached and detach_codex_hook(argv, payload, event):
+        print(0, file=sys.stderr)
         return 0
-    if "--grok" in argv[1:]:
-        return handle_grok()
-    payload = parse_payload(argv, stdin_text=stdin_text)
-    if not payload:
-        return 0
-    if "hookName" in payload:
-        return handle_cline(payload)
-    codex_lifecycle = "hook_event_name" in payload and runtime_kind(
-        "claude", os.environ.get("CODEX_AGENT_LABEL", "")
-    ) == "codex"
-    if codex_lifecycle:
-        event = normalize_text(str(payload.get("hook_event_name", "")))
-        already_detached = (
-            os.environ.get(CODEX_HOOK_BACKGROUND_ENV, "") == "1"
-            or os.environ.get(LEGACY_CODEX_STOP_BACKGROUND_ENV, "") == "1"
-        )
-        if (
-            event in {"UserPromptSubmit", "Stop"}
-            and not already_detached
-            and detach_codex_hook(argv, payload, event)
-        ):
-            return 0
-        return handle_codex(payload)
-    if "hook_event_name" in payload:
-        return handle_claude(payload)
-    return handle_codex(payload)
+    result = handle_codex(payload)
+    print(result, file=sys.stderr)
+    return result

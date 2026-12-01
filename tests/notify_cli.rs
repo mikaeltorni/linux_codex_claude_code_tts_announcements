@@ -9,7 +9,11 @@ fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_notify-agent"))
 }
 
+/// Configure an installed test hook without inheriting active agent state.
+/// Parameters: command - child process; tracker - fixture tracker; log - fixture call log.
+/// Returns: None.
 fn isolated(command: &mut Command, tracker: &str, log: &str) {
+    eprintln!("command={command:?}, tracker={tracker}, log={log}");
     for key in [
         "ATTS_SUPPRESS_ANNOUNCEMENTS",
         "ATTS_LIFECYCLE_TRACKED",
@@ -31,13 +35,27 @@ fn isolated(command: &mut Command, tracker: &str, log: &str) {
     command.env("CODEX_AGENT_TRACKER", tracker);
     command.env("TRACKER_LOG", log);
     command.env("ATTS_CODEX_HOOK_BACKGROUND", "1");
+    command.env("CODEX_AGENT_KIND", "codex");
+    command.env("ATTS_LOG_DIR", std::path::Path::new(log).parent().unwrap());
+    eprintln!("None");
 }
 
 #[test]
+/// Deliver two prompts through the installed launcher and exercise detached delivery.
+/// Parameters: none.
+/// Returns: None.
 fn untracked_prompt_announces_start_and_titles_twice() {
+    eprintln!("parameters=none");
     let dir = std::env::temp_dir().join(format!("notify-agent-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
+    let scripts = dir.join("scripts");
+    fs::create_dir(&scripts).unwrap();
+    let notifier = scripts.join("notify-agent");
+    fs::copy(bin(), &notifier).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::copy(root.join("scripts/notify_agent.py"), scripts.join("notify_agent.py")).unwrap();
+    std::os::unix::fs::symlink(root.join("lib"), dir.join("lib")).unwrap();
     let tracker = dir.join("tracker.sh");
     let log = dir.join("tracker.log");
     fs::write(&tracker, "#!/bin/bash\nprintf '%s\\n' \"$@\" >> \"$TRACKER_LOG\"\nprintf '\\n' >> \"$TRACKER_LOG\"\n").unwrap();
@@ -46,7 +64,7 @@ fn untracked_prompt_announces_start_and_titles_twice() {
     let mut logs = Vec::new();
     for _ in 0..2 {
         let _ = fs::write(&log, "");
-        let mut command = Command::new(bin());
+        let mut command = Command::new(&notifier);
         isolated(&mut command, tracker.to_str().unwrap(), log.to_str().unwrap());
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
         use std::io::Write;
@@ -60,7 +78,7 @@ fn untracked_prompt_announces_start_and_titles_twice() {
         assert!(logs[0].contains(needle), "missing {needle} in {}", logs[0]);
     }
     let _ = fs::write(&log, "");
-    let mut command = Command::new(bin());
+    let mut command = Command::new(&notifier);
     isolated(&mut command, tracker.to_str().unwrap(), log.to_str().unwrap());
     command.env_remove("ATTS_CODEX_HOOK_BACKGROUND");
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
@@ -78,4 +96,5 @@ fn untracked_prompt_announces_start_and_titles_twice() {
     }
     assert!(detached.contains("hello demo"), "{detached}");
     let _ = fs::remove_dir_all(dir);
+    eprintln!("None");
 }

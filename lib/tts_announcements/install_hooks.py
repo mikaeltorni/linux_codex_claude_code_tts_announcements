@@ -18,6 +18,8 @@ import argparse
 import json
 import re
 import shlex
+import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -119,12 +121,11 @@ def configure_codex_hooks(
     hook ordering while keeping slow synthesis and title summarization outside
     the runtime's wait path.
 
-    Args:
-        hooks_file: User-level Codex ``hooks.json`` path.
-        command: Hook command that reads the lifecycle payload from stdin.
-        events: Event names to update; defaults to ``PermissionRequest`` for
-            backward compatibility with the original attention-only writer.
+    Parameters: hooks_file - Codex hooks.json path; command - notifier command;
+        events - lifecycle events, defaulting to PermissionRequest.
+    Returns: None.
     """
+    print(f"hooks_file={hooks_file}, command={command}, events={events}", file=sys.stderr)
     settings = _read_settings(hooks_file)
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -133,27 +134,7 @@ def configure_codex_hooks(
 
     selected_events = tuple(events or ("PermissionRequest",))
     for event in selected_events:
-        entries = hooks.get(event, [])
-        if not isinstance(entries, list):
-            entries = []
-        kept = []
-        for entry in entries:
-            if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
-                kept.append(entry)
-                continue
-            handlers = [
-                handler
-                for handler in entry["hooks"]
-                if not (
-                    isinstance(handler, dict)
-                    and _is_generated_notify_command(handler.get("command"))
-                )
-            ]
-            if handlers:
-                updated = dict(entry)
-                updated["hooks"] = handlers
-                kept.append(updated)
-
+        _prune_generated(hooks, event, {command})
         handler: dict[str, Any] = {
             "type": "command",
             "command": command,
@@ -162,8 +143,7 @@ def configure_codex_hooks(
         if event == "Stop":
             handler["async"] = True
             handler["timeout"] = CODEX_STOP_HOOK_TIMEOUT_SECONDS
-        kept.append({"matcher": "", "hooks": [handler]})
-        hooks[event] = kept
+        hooks[event].append({"matcher": "", "hooks": [handler]})
     hooks_file.parent.mkdir(parents=True, exist_ok=True)
     hooks_file.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     log.info(
@@ -171,6 +151,7 @@ def configure_codex_hooks(
         f"background_stop={'Stop' in selected_events} into {hooks_file}",
         component=LOG_COMPONENT,
     )
+    print(None, file=sys.stderr)
 
 
 @log.log_call(LOGGER)
@@ -231,18 +212,35 @@ def remove_grok_notify(config_file: Path) -> None:
 
 
 def _strip_generated_grok_tables(text: str) -> str:
-    """Remove every generated Grok hook table, marked or not.
+    """Remove marked and unmarked Grok hooks installed by this project.
 
-    Strips the marker-delimited block, then any bare
-    ``[[ui.notifications.hooks]]`` table whose command references
-    ``notify_agent.py`` — Grok's own config rewrites can drop the comment
-    markers while keeping the table. User-authored hook tables are preserved.
+    Parameters: text - original TOML configuration.
+    Returns: TOML with generated notification tables removed.
     """
+    print(f"text_length={len(text)}", file=sys.stderr)
     text = GROK_TTS_BLOCK_RE.sub("\n", text)
-    return GROK_HOOK_TABLE_RE.sub(
-        lambda match: "" if "notify_agent.py" in match.group(0) else match.group(0),
-        text,
-    )
+    result = GROK_HOOK_TABLE_RE.sub(_keep_user_grok_table, text)
+    print(f"remaining_text_length={len(result)}", file=sys.stderr)
+    return result
+
+
+def _keep_user_grok_table(match: re.Match[str]) -> str:
+    """Preserve a Grok notification table unless it invokes our notifier.
+
+    Parameters: match - matched TOML notification table.
+    Returns: the original table or an empty replacement.
+    """
+    print(f"table_length={len(match[0])}", file=sys.stderr)
+    result = match[0]
+    try:
+        table, = tomllib.loads(result)["ui"]["notifications"]["hooks"]
+    except tomllib.TOMLDecodeError:
+        pass
+    else:
+        if _is_generated_notify_command(table.get("command")):
+            result = ""
+    print(f"remaining_table_length={len(result)}", file=sys.stderr)
+    return result
 
 
 def _read_settings(settings_file: Path) -> dict[str, Any]:
@@ -269,34 +267,40 @@ def _read_settings(settings_file: Path) -> dict[str, Any]:
 
 
 def _is_generated_notify_command(command: Any) -> bool:
-    """Return whether a hook command belongs to this installer.
+    """Recognize direct invocations of either generated notifier.
 
-    Args:
-        command: Candidate hook command value from a settings file.
-
-    Returns:
-        bool: True for generated ``notify_agent.py`` command strings.
+    Parameters: command - configured hook command.
+    Returns: True when the command runs a managed notifier entrypoint.
     """
-    return isinstance(command, str) and "notify_agent.py" in command
+    print(f"command_length={len(command) if isinstance(command, str) else None}", file=sys.stderr)
+    try:
+        arguments = shlex.split(command) if isinstance(command, str) else []
+    except ValueError:
+        arguments = []
+    if arguments and arguments[0] == "env":
+        arguments = arguments[1:]
+        while arguments and re.match(r"[a-zA-Z_][a-zA-Z_0-9]*=", arguments[0]):
+            arguments = arguments[1:]
+    if arguments and Path(arguments[0]).name == "python3":
+        arguments = arguments[1:]
+    program, *options = arguments or [""]
+    result = Path(program).name in {"notify-agent", "notify_agent.py"} and options in ([], ["--grok"])
+    print(result, file=sys.stderr)
+    return result
 
 
 def _prune_generated(hooks: dict[str, Any], event: str, generated_commands: set[str]) -> None:
-    """Remove previously generated hook commands for one event, in place.
+    """Remove registered or legacy notifier commands from one event.
 
-    Preserves user-authored hooks and any structurally unexpected entries; only
-    command entries whose ``command`` is in ``generated_commands`` are dropped.
-
-    Args:
-        hooks: The mutable ``hooks`` mapping from the settings object.
-        event: Event name (e.g. ``"Stop"``) whose entry list is pruned.
-        generated_commands: Command strings considered generated and removable.
-
-    Returns:
-        None.
+    Parameters: hooks - mutable hook mapping; event - lifecycle event;
+        generated_commands - exact current commands, including custom entrypoints.
+    Returns: None.
     """
+    print(f"event={event}, generated_commands={generated_commands}, hook_events={list(hooks)}", file=sys.stderr)
     entries = hooks.get(event, [])
     if not isinstance(entries, list):
         hooks[event] = []
+        print(None, file=sys.stderr)
         return
 
     kept = []
@@ -311,13 +315,18 @@ def _prune_generated(hooks: dict[str, Any], event: str, generated_commands: set[
         filtered = [
             hook
             for hook in entry_hooks
-            if not (isinstance(hook, dict) and hook.get("command") in generated_commands)
+            if not (
+                isinstance(hook, dict)
+                and isinstance(command := hook.get("command"), str)
+                and (command in generated_commands or _is_generated_notify_command(command))
+            )
         ]
         if filtered:
             updated_entry = dict(entry)
             updated_entry["hooks"] = filtered
             kept.append(updated_entry)
     hooks[event] = kept
+    print(None, file=sys.stderr)
 
 
 #: Claude lifecycle events the notify hook registers on when none are named.
@@ -494,44 +503,21 @@ def remove_codex_hooks(
     Preserves user-authored handlers and other events; drops the event key when
     nothing else uses it. The inverse of :func:`configure_codex_hooks`.
 
-    Args:
-        hooks_file: User-level Codex ``hooks.json`` path.
-        events: Event names to clean; defaults to ``PermissionRequest`` for
-            backward compatibility with the original attention-only remover.
+    Parameters: hooks_file - Codex hooks.json path; events - lifecycle events,
+        defaulting to PermissionRequest.
+    Returns: None.
     """
-    try:
-        settings = _read_settings(hooks_file)
-    except FileNotFoundError:
-        return
+    print(f"hooks_file={hooks_file}, events={events}", file=sys.stderr)
+    settings = _read_settings(hooks_file)
     hooks = settings.get("hooks")
     if not isinstance(hooks, dict):
+        print(None, file=sys.stderr)
         return
     selected_events = tuple(events or ("PermissionRequest",))
     for event in selected_events:
-        entries = hooks.get(event, [])
-        if not isinstance(entries, list):
-            continue
-        kept = []
-        for entry in entries:
-            if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
-                kept.append(entry)
-                continue
-            handlers = [
-                handler
-                for handler in entry["hooks"]
-                if not (
-                    isinstance(handler, dict)
-                    and _is_generated_notify_command(handler.get("command"))
-                )
-            ]
-            if handlers:
-                updated = dict(entry)
-                updated["hooks"] = handlers
-                kept.append(updated)
-        if kept:
-            hooks[event] = kept
-        else:
-            hooks.pop(event, None)
+        _prune_generated(hooks, event, set())
+        if not hooks[event]:
+            hooks.pop(event)
     if not hooks:
         settings.pop("hooks", None)
     hooks_file.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
@@ -539,6 +525,7 @@ def remove_codex_hooks(
         f"removed Codex hooks events={','.join(selected_events)} from {hooks_file}",
         component=LOG_COMPONENT,
     )
+    print(None, file=sys.stderr)
 
 
 @log.log_call(LOGGER)

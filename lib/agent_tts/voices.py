@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 DEFAULT_VOICES = {
-    'codex': 'af_bella', 'claude': 'af_sky', 'qwen': 'af_heart',
+    'codex': 'af_bella', 'api': 'af_bella', 'claude': 'af_sky', 'qwen': 'af_heart',
     'cline': 'af_aoede', 'grok': 'af_kore', 'openrouter': 'af_jessica',
     'nvidia': 'af_sarah', 'opencode': 'af_heart',
 }
