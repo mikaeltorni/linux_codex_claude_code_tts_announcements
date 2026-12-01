@@ -872,6 +872,33 @@ def handle_grok(environ: dict[str, str] | None = None) -> int:
     return 0
 
 
+def handle_grok_native(payload: dict[str, Any], event: str) -> int:
+    """Forward a Grok Build personal lifecycle event to its tracker turn.
+
+    Parameters: payload - decoded native Grok event; event - native event name.
+    Returns: zero after dispatch or suppression.
+    """
+    print(f"payload_keys={list(payload)}, event={event}", file=sys.stderr)
+    if payload.get("subagentId") or payload.get("agentId"):
+        print(0, file=sys.stderr)
+        return 0
+    context = context_for(payload, "grok")
+    turn = str(payload.get("turnId") or payload.get("turn_id") or "")
+    feature = runtime_feature_key(str(payload.get("sessionId") or os.environ.get("GROK_SESSION_ID", "")))
+    if event == "UserPromptSubmit":
+        prompt = str(payload.get("prompt") or "")
+        if not notify_turn_start(prompt, turn):
+            announce("start", context, feature_key=feature)
+        update_title(prompt, context, feature_key=feature)
+    elif event in {"Stop", "StopFailure", "StopCancelled"}:
+        if not notify_turn_complete(int(event != "Stop"), turn) and event == "Stop":
+            announce("finish", context, feature_key=feature)
+    elif event == "Notification" and payload.get("notificationType") == "permission_prompt":
+        clarify(context, str(payload.get("message") or "Grok needs your attention"))
+    print(0, file=sys.stderr)
+    return 0
+
+
 def detach_codex_hook(argv: list[str], payload: dict[str, Any], event: str) -> bool:
     """Launch one isolated worker for a potentially slow Codex hook.
 
@@ -949,7 +976,14 @@ def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
         result = handle_grok()
     else:
         payload = parse_payload(argv, stdin_text=stdin_text)
-        if payload and "hookName" in payload:
+        grok_event = os.environ.get("GROK_HOOK_EVENT", "") if payload else ""
+        if grok_event:
+            if (grok_event != "Notification" and os.environ.get(CODEX_HOOK_BACKGROUND_ENV) != "1"
+                    and detach_codex_hook(argv, payload, grok_event)):
+                result = 0
+            else:
+                result = handle_grok_native(payload, grok_event)
+        elif payload and "hookName" in payload:
             result = handle_cline(payload)
         elif payload:
             kind = runtime_kind("claude", os.environ.get("CODEX_AGENT_LABEL", ""))

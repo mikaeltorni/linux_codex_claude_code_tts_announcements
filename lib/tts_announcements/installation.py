@@ -57,6 +57,41 @@ def choose_voice(kind, current, voices):
     return result
 
 
+GROK_NATIVE_HOOK_FILE = "hooks/agent-tts.json"
+GROK_MANAGED_DESCRIPTION = "Agent TTS managed Grok lifecycle hooks"
+
+
+def reconcile_grok_native_hooks(home, command):
+    """Update or remove this installer's Grok Build personal hook file.
+
+    Parameters: home - Grok configuration directory; command - notifier command, or None to remove.
+    Returns: None.
+    """
+    print(f"home={home}, command={command}", file=sys.stderr)
+    path = home / GROK_NATIVE_HOOK_FILE
+    if path.exists():
+        try:
+            existing = json.loads(path.read_text())
+        except (OSError, ValueError):
+            existing = None
+        if not isinstance(existing, dict) or existing.get("description") != GROK_MANAGED_DESCRIPTION:
+            print(f"Preserving unmanaged Grok hook file at {path}", file=sys.stderr)
+            print(None, file=sys.stderr)
+            return
+    if command is None:
+        path.unlink(missing_ok=True)
+    else:
+        events = ("UserPromptSubmit", "Stop", "StopFailure", "StopCancelled", "Notification")
+        handler = {"hooks": [{"type": "command", "command": command, "timeout": 20}]}
+        settings = {"description": GROK_MANAGED_DESCRIPTION,
+                    "hooks": {event: [handler] for event in events}}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(f".tmp.{os.getpid()}")
+        temporary.write_text(json.dumps(settings, indent=2) + "\n")
+        temporary.replace(path)
+    print(None, file=sys.stderr)
+
+
 def configure_harness(kind, homes, voice, command):
     """Apply managed hooks through the existing config writers.
 
@@ -74,6 +109,7 @@ def configure_harness(kind, homes, voice, command):
             install_hooks.configure_claude_hooks(home / 'settings.json', hook)
         elif kind == 'grok':
             install_hooks.configure_grok_notify(home / 'config.toml', hook)
+            reconcile_grok_native_hooks(home, hook)
         elif kind == 'cline':
             for event in ('TaskStart', 'TaskResume', 'TaskComplete', 'TaskCancel',
                           'TaskError', 'UserPromptSubmit', 'PreToolUse'):
@@ -145,6 +181,7 @@ def disable_installation(home):
                 install_hooks.remove_claude_hooks(directory / 'settings.json', '')
             elif kind == 'grok':
                 install_hooks.remove_grok_notify(directory / 'config.toml')
+                reconcile_grok_native_hooks(directory, None)
             elif kind == 'cline':
                 for event in ('TaskStart', 'TaskResume', 'TaskComplete', 'TaskCancel',
                               'TaskError', 'UserPromptSubmit', 'PreToolUse'):
