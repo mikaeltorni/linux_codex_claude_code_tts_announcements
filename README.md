@@ -101,8 +101,9 @@ Spoken model prefixes use **Luna**, **Terra**, **Sol**, and **Astra** without
 GPT or version numbers, including announcements from already-running sessions.
 Earlier models retain their full names, such as **GPT 5 point 5**.
 
-Hook routing and hook-config writes are the `notify-agent` and `tts-hooks`
-binaries. `notify-agent` reads a hook payload from stdin or one positional
+The `notify-agent` launcher shares the installed Python event router with
+`notify_agent.py`. The `tts-hooks` command writes hook configuration. The
+notifier reads a hook payload from stdin or one positional
 JSON argument and always exits 0. Its commands are the payload itself and
 `--grok` (which reads `GROK_EVENT` and `GROK_MESSAGE`). It asks
 `codex-agent-tracker` to `announce`, `clarify`, `title`, `turn-start`, or
@@ -120,6 +121,9 @@ When installed, this repo:
 - copies hook code to `$HOME/.local/share/codex-claude-tts-announcements/`
 - adds Codex `UserPromptSubmit` and `Stop` lifecycle hooks to the primary
   `$HOME/.codex` home and every existing `$HOME/.codex-account-N` home
+- reconciles the configured API, Local/Qwen, OpenRouter and NVIDIA Codex homes
+- installs Grok Build personal hooks at `~/.grok/hooks/agent-tts.json` during
+  harness sync and keeps the legacy Grok notification block for older versions
 - runs Codex `Stop` speech as a background hook and detaches again inside the
   notifier, so completion audio cannot hold up either new sessions or sessions
   that cached an older foreground hook definition
@@ -151,7 +155,9 @@ fallback synthesizers) is serialized across processes so announcements do not
 overlap or break the PipeWire/PulseAudio connection. Identical requests that
 arrive within one 30-second burst are coalesced at that shared playback boundary,
 so competing detached hooks cannot turn the lock into a queue that repeats the
-same clip; a later turn can still repeat the wording normally. Direct `voice`,
+same clip. ACC marks already-claimed lifecycle events internally with
+`ATTS_PLAYBACK_ALREADY_DEDUPED=1`, allowing independent events with the same
+wording to play while retaining the shared playback lock. Direct `voice`,
 `announce`, and `clarify` commands return nonzero when neither Kokoro nor a
 fallback can handle the message. Kokoro calls time out instead of holding a
 cache lock forever, and later runs remove abandoned temporary work directories
@@ -355,10 +361,10 @@ checks and installed hooks alone do not establish that speech works.
 
 Voice selection detects supported command names on `PATH`
 and existing configuration homes: Codex (including `.codex-account-N`), Claude
-Code, Qwen/Local, Cline, Grok, OpenRouter, NVIDIA and OpenCode. Use the up/down
+Code, API, Qwen/Local, Cline, Grok, OpenRouter, NVIDIA and OpenCode. Use the up/down
 arrows to choose a voice and Enter to confirm each harness family; `q` or Ctrl+C
-cancels before changing voice choices or harness hooks. OpenCode speech is
-tracker-driven; this installer does not add unsupported native OpenCode hooks.
+cancels before changing voice choices or harness hooks. Agent Command Center
+owns OpenCode lifecycle event forwarding.
 Without a terminal, the no-argument invocation retains the installation-config
 component flow; use `--sync-harnesses` for unattended harness discovery.
 
@@ -373,8 +379,8 @@ The per-runtime defaults listed above remain unchanged.
 Manual selection and `--sync-harnesses` enable automatic hook management via
 `~/.config/agent-tts/harness-hooks.enabled`. The installed `tts-reconcile`
 command reuses saved choices without prompting, compiling or downloading. It
-leaves existing event-category settings intact and does nothing after integration
-is disabled. Explicit `ATTS_VOICE` and per-runtime `ATTS_*_VOICE` overrides take
+collapses duplicate managed hooks, preserves user hooks and existing event
+settings, and exits when integration is disabled. Explicit `ATTS_VOICE` and per-runtime `ATTS_*_VOICE` overrides take
 precedence over saved ACC voice choices. Existing ACC fallbacks remain in use
 when no choice is saved. Run `tts-reconcile --help` for its usage.
 
@@ -472,9 +478,9 @@ tracker executable is present, hooks use it for shared titles and task summaries
 
 ### Which coding agents get native notification hooks?
 
-The installer provides native lifecycle hooks for Codex, Claude Code, Cline,
-and Grok. OpenCode speech is tracker-driven, and this installer does not add
-native OpenCode hooks.
+Harness sync provides native hooks for Codex and its configured API, Local,
+OpenRouter and NVIDIA homes, plus Claude Code, Cline and Grok Build. OpenCode
+uses the lifecycle plugin installed with the ACC tracker.
 
 ### Does `--prepare-speech` install the Kokoro runtime?
 
