@@ -3,6 +3,7 @@
 import json
 import hashlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,29 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def installed_notifier(home, runtime):
+    """Stage both notifier entrypoints in the layout used by the installer.
+
+    Parameters: home - isolated target home; runtime - selected entrypoint.
+    Returns: the command to run.
+    """
+    print(f"home={home}, runtime={runtime}")
+    root = home / ".local/share/codex-claude-tts-announcements"
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True)
+    (root / "lib").symlink_to(ROOT / "lib", target_is_directory=True)
+    python = scripts / "notify_agent.py"
+    shutil.copy(ROOT / "scripts/notify_agent.py", python)
+    if runtime == "rust":
+        native = scripts / "notify-agent"
+        shutil.copy(ROOT / "target/debug/notify-agent", native)
+        result = [str(native)]
+    else:
+        result = [sys.executable, str(python)]
+    print(result)
+    return result
 
 
 @pytest.mark.parametrize('runtime', ['python', 'rust'])
@@ -30,7 +54,7 @@ def test_greeting_hooks_speak_without_tracker(tmp_path, runtime):
                    'ATTS_CODEX_HOOK_BACKGROUND': '1', 'CODEX_AGENT_KIND': 'codex',
                    'CODEX_AGENT_MODEL_NAME': 'GPT-6-Luna', 'CODEX_AGENT_FEATURE_KEY': 'greeting',
                    'CODEX_AGENT_TRACKER': str(home/'absent-tracker')}
-    entry = [sys.executable, str(ROOT/'scripts/notify_agent.py')] if runtime == 'python' else [str(ROOT/'target/debug/notify-agent')]
+    entry = installed_notifier(home, runtime)
     for event in ('UserPromptSubmit', 'Stop', 'PermissionRequest'):
         payload = {'hook_event_name': event, 'prompt': 'hi', 'cwd': '/projects/hello',
                    'session_id': 'greeting', 'turn_id': 'reported-greeting'}
@@ -84,7 +108,7 @@ def test_existing_tracker_never_replays_through_standalone(tmp_path, runtime, st
     speech.chmod(0o755)
     environment = {'HOME': str(tmp_path), 'PATH': '/usr/bin:/bin',
                    'CODEX_AGENT_TRACKER': str(tracker), 'ATTS_CODEX_HOOK_BACKGROUND': '1'}
-    entry = [sys.executable, str(ROOT/'scripts/notify_agent.py')] if runtime == 'python' else [str(ROOT/'target/debug/notify-agent')]
+    entry = installed_notifier(tmp_path, runtime)
     result = subprocess.run(entry, input=json.dumps({'hook_event_name':'Stop','cwd':'/projects/hello'}),
                             text=True, capture_output=True, env=environment, timeout=10)
     assert result.returncode == 0, result.stderr

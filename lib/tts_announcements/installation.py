@@ -13,8 +13,11 @@ from .terminal import choose_option
 
 from agent_tts.voices import DEFAULT_VOICES, read_preferences
 
+CODEX_HOOK_KINDS = frozenset({'codex', 'api', 'qwen', 'openrouter', 'nvidia'})
+
 HARNESS_HOMES = {
     'codex': ('.codex', ('codex',)), 'claude': ('.claude', ('claude',)),
+    'api': ('.codex-api', ()),
     'qwen': ('.codex-qwen', ('qwen',)), 'cline': ('.cline', ('cline',)),
     'grok': ('.grok', ('grok',)), 'openrouter': ('.codex-openrouter', ('openr', 'openrouter')),
     'nvidia': ('.codex-nvidia', ('nvidia', 'nvi')),
@@ -63,7 +66,7 @@ def configure_harness(kind, homes, voice, command):
     print(f'kind={kind}, homes={homes}, voice={voice}, command={command}', file=sys.stderr)
     hook = f'env CODEX_AGENT_KIND={kind} CODEX_AGENT_LABEL={kind} ATTS_{kind.upper()}_VOICE={shlex.quote(voice)} CODEX__TTS_VOICE={shlex.quote(voice)} {command}'
     for home in homes:
-        if kind in ('codex', 'qwen', 'openrouter', 'nvidia'):
+        if kind in CODEX_HOOK_KINDS:
             install_hooks.remove_codex_notify(home / 'config.toml')
             install_hooks.configure_codex_hooks(home / 'hooks.json', hook,
                                                 ('UserPromptSubmit', 'Stop', 'PermissionRequest'))
@@ -135,7 +138,7 @@ def disable_installation(home):
     (home / '.config/agent-tts/harness-hooks.enabled').unlink(missing_ok=True)
     for kind, homes in discover_harnesses(home).items():
         for directory in homes:
-            if kind in ('codex', 'qwen', 'openrouter', 'nvidia'):
+            if kind in CODEX_HOOK_KINDS:
                 install_hooks.remove_codex_hooks(directory / 'hooks.json',
                                                  ('UserPromptSubmit', 'Stop', 'PermissionRequest'))
             elif kind == 'claude':

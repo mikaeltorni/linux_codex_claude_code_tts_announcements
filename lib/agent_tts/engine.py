@@ -882,6 +882,18 @@ def _playback_marker(identity: str) -> Path:
     return STATE_DIR / "playback-history" / f"{fingerprint}.played"
 
 
+def _playback_already_deduped() -> bool:
+    """Check whether the lifecycle caller has already distinguished this event.
+
+    Parameters: none.
+    Returns: whether to skip duplicate checks while retaining playback locking.
+    """
+    print("parameters=none", file=sys.stderr)
+    result = os.environ.get("ATTS_PLAYBACK_ALREADY_DEDUPED", "").strip().lower() in TRUTHY
+    print(result, file=sys.stderr)
+    return result
+
+
 def _recent_playback_succeeded(identity: str, requested_at: float) -> bool:
     """Return whether an equivalent request already played in the burst window.
 
@@ -889,21 +901,23 @@ def _recent_playback_succeeded(identity: str, requested_at: float) -> bool:
     That detail keeps a duplicate suppressed even when a long queue means it
     acquires the lock after the wall-clock window has elapsed.
 
-    Args:
-        identity: Stable clip or fallback-text identity.
-        requested_at: Wall-clock time when this playback request arrived.
-
-    Returns:
-        bool: ``True`` only when a successful matching playback is recent
-        relative to the original request.
+    Parameters: identity - stable clip or fallback-text identity; requested_at -
+        wall-clock time when this playback request arrived.
+    Returns: whether a successful matching playback is recent relative to the request.
     """
+    print(f"identity_hash={hashlib.sha256(identity.encode()).hexdigest()}, requested_at={requested_at}", file=sys.stderr)
+    if _playback_already_deduped():
+        print(False, file=sys.stderr)
+        return False
     marker = _playback_marker(identity)
     try:
         played_at = marker.stat().st_mtime
     except FileNotFoundError:
+        print(False, file=sys.stderr)
         return False
     except OSError as exc:
         LOGGER.warning("duplicate playback marker read failed path=%s: %s", marker, exc)
+        print(False, file=sys.stderr)
         return False
 
     now = time.time()
@@ -914,22 +928,30 @@ def _recent_playback_succeeded(identity: str, requested_at: float) -> bool:
             marker,
             played_at - now,
         )
+        print(False, file=sys.stderr)
         return False
-    return played_at >= requested_at - DUPLICATE_PLAYBACK_WINDOW_SECONDS
+    result = played_at >= requested_at - DUPLICATE_PLAYBACK_WINDOW_SECONDS
+    print(result, file=sys.stderr)
+    return result
 
 
 def _record_playback_success(identity: str) -> None:
     """Persist a best-effort cross-process marker after successful playback.
 
-    Args:
-        identity: Stable clip or fallback-text identity used for de-duplication.
+    Parameters: identity - stable clip or fallback-text identity.
+    Returns: None.
     """
+    print(f"identity_hash={hashlib.sha256(identity.encode()).hexdigest()}", file=sys.stderr)
+    if _playback_already_deduped():
+        print(None, file=sys.stderr)
+        return
     marker = _playback_marker(identity)
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.touch()
     except OSError as exc:
         LOGGER.warning("duplicate playback marker write failed path=%s: %s", marker, exc)
+    print(None, file=sys.stderr)
 
 
 def play_audio(audio_path: Path, ignore_silent: bool = False) -> bool:
