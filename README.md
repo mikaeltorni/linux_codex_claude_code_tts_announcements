@@ -1,5 +1,7 @@
 # Linux Codex/Claude Code TTS Announcements — Linux TTS hook engine
 
+This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
+
 [![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/commits/master)
 [![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/graphs/commit-activity)
 [![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/issues)
