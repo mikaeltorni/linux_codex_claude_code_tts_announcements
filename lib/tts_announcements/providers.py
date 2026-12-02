@@ -9,7 +9,8 @@ import sys
 
 from .terminal import choose_option
 
-PROVIDERS = {'codex': 'codex_cli', 'claude': 'claude_code'}
+BAREBONES_PROVIDERS = ('codex', 'claude')
+PROVIDERS = {'codex': 'codex_cli', 'claude': 'claude_code', 'cline': 'cline_cli', 'grok': 'grok_cli'}
 DEFAULT_REPOSITORY = 'https://github.com/mikaeltorni/linux_codex_claude_code_setup.git'
 
 
@@ -39,7 +40,7 @@ def parse_selection(value):
     elif words and all(word in PROVIDERS for word in words):
         result = ('explicit', tuple(dict.fromkeys(words)))
     else:
-        raise argparse.ArgumentTypeError('choose codex, claude, codex,claude, missing, or none')
+        raise argparse.ArgumentTypeError('choose codex, claude, cline, grok, missing, or none')
     print(result, file=sys.stderr)
     return result
 
@@ -95,6 +96,8 @@ def resolve_owner(home):
     if not configured and (sibling / 'install.sh').is_file():
         checkout = sibling
     if not checkout.exists():
+        if os.environ.get('TTS_CLI_SETUP_OFFLINE') == '1':
+            raise ValueError(f'Native CLI setup checkout is missing in offline mode: {checkout}')
         require_tool('git')
         checkout.parent.mkdir(parents=True, exist_ok=True)
         repository = os.environ.get('TTS_CLI_SETUP_REPOSITORY', DEFAULT_REPOSITORY)
@@ -113,9 +116,9 @@ def choose_providers(home, mode, requested):
     Returns: selected provider tuple, or None when cancelled.
     """
     print(f'home={home}, mode={mode}, requested={requested}', file=sys.stderr)
-    result = requested
+    result = tuple(kind for kind in requested if find_runtime(home, kind) is None)
     if mode in ('missing', 'ask'):
-        missing = tuple(kind for kind in PROVIDERS if find_runtime(home, kind) is None)
+        missing = tuple(kind for kind in BAREBONES_PROVIDERS if find_runtime(home, kind) is None)
         if mode == 'ask' and missing:
             require_terminal()
             selected = []
@@ -148,6 +151,22 @@ def require_installed(home, providers):
     print(None, file=sys.stderr)
 
 
+def require_account_home(home):
+    """Match the target home to the login used by the standard setup installer.
+
+    Parameters: home - requested installation home.
+    Returns: the account name used by the standard installer.
+    """
+    print(f'home={home}', file=sys.stderr)
+    entry = subprocess.run(['getent', 'passwd', str(os.getuid())], check=True,
+                           capture_output=True, text=True, timeout=10).stdout.strip().split(':')
+    if len(entry) != 7 or Path(entry[5]).resolve() != home.resolve():
+        raise ValueError(f'Cline and Grok can only be installed in the current account home: {home}')
+    name = entry[0]
+    print(name, file=sys.stderr)
+    return name
+
+
 def install_providers(home, selection, source):
     """Install selected native CLIs through their owner and verify their public versions.
 
@@ -162,15 +181,25 @@ def install_providers(home, selection, source):
         print(130, file=sys.stderr)
         return 130
     if providers:
-        installer = resolve_owner(home)
-        arguments = ['bash', str(installer), '--barebones', '--select',
-                     ','.join(PROVIDERS[kind] for kind in providers),
-                     '--codex-source', source, '--home', str(home)]
         environment = {**os.environ, 'HOME': str(home),
                        'PATH': str(home / '.local/bin') + os.pathsep + os.environ.get('PATH', ''),
                        'GIT_TERMINAL_PROMPT': '0'}
-        subprocess.run(arguments, env=environment, check=True, timeout=7200)
-        require_installed(home, providers)
+        barebones = tuple(kind for kind in providers if kind in BAREBONES_PROVIDERS)
+        standard = tuple(kind for kind in providers if kind not in BAREBONES_PROVIDERS)
+        if standard:
+            environment['USER'] = require_account_home(home)
+            environment.pop('SUDO_USER', None)
+        command = ['bash', str(resolve_owner(home))]
+        if barebones:
+            components = ','.join(PROVIDERS[kind] for kind in barebones)
+            arguments = [*command, '--barebones', '--select', components,
+                         '--codex-source', source, '--home', str(home)]
+            subprocess.run(arguments, env=environment, check=True, timeout=7200)
+            require_installed(home, barebones)
+        if standard:
+            components = ','.join(PROVIDERS[kind] for kind in standard)
+            subprocess.run([*command, '--select', components], env=environment, check=True, timeout=7200)
+            require_installed(home, standard)
     print(0, file=sys.stderr)
     return 0
 

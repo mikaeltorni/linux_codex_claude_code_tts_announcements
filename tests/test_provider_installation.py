@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import pytest
+
 from test_voice_installation import FRAMEWORK, ROOT, run_manual
 
 
@@ -19,6 +21,8 @@ def prepare_owner(home, owner):
     (owner / 'install.sh').write_text('''#!/bin/bash
 set -eu
 printf '%s\\n' "$@" > "$HOME/provider-call"
+printf 'call\\n' >> "$HOME/provider-call-count"
+if [ -n "${TTS_TEST_DEPENDENT_FILE:-}" ]; then test ! -e "$HOME/$TTS_TEST_DEPENDENT_FILE"; fi
 if [ "${TTS_TEST_OWNER_STATUS:-0}" != 0 ]; then exit "$TTS_TEST_OWNER_STATUS"; fi
 selection=''
 while [ "$#" -gt 0 ]; do
@@ -31,6 +35,12 @@ case ",$selection," in
 esac
 case ",$selection," in
   *,claude_code,*) printf '#!/bin/bash\\nprintf "claude fixture 1.0\\\\n"\\n' > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude" ;;
+esac
+case ",$selection," in
+  *,cline_cli,*) printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.local/bin/cline"; chmod +x "$HOME/.local/bin/cline" ;;
+esac
+case ",$selection," in
+  *,grok_cli,*) printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.local/bin/grok"; chmod +x "$HOME/.local/bin/grok" ;;
 esac
 ''')
     print(None)
@@ -176,4 +186,97 @@ def test_individual_and_no_provider_choices(tmp_path):
             assert (home/'provider-call').read_text().splitlines()[2] == component
         for kind in ('codex', 'claude'):
             assert os.access(home/'.local/bin'/kind, os.X_OK) == (kind == selection), selection
+    print(None)
+
+
+@pytest.mark.parametrize('kind,base,components,hook_file', (
+    ('codex', 'codex_cli', 'codex_notify,codex_attention', '.codex/hooks.json'),
+    ('claude', 'claude_code', 'claude_stop,claude_notification', '.claude/settings.json'),
+    ('cline', 'cline_cli', 'cline_task_start,cline_task_resume', '.cline/hooks/TaskStart'),
+    ('grok', 'grok_cli', 'grok_notify', '.grok/config.toml'),
+))
+def test_selected_hooks_install_missing_provider_once(tmp_path, kind, base, components, hook_file):
+    """Provision the selected hook's CLI before its files, and reuse it on reconfigure.
+
+    Parameters: tmp_path - isolated installation root; kind - expected CLI; base - provider component ID; components - hook selection; hook_file - dependent path.
+    Returns: None.
+    """
+    print(f'tmp_path={tmp_path}, kind={kind}, base={base}, components={components}, hook_file={hook_file}')
+    home, owner = tmp_path/'home', tmp_path/'owner'
+    prepare_owner(home, owner)
+    (home/hook_file).parent.mkdir(parents=True)
+    commands = tmp_path/'bin'
+    commands.mkdir()
+    for name in ('bash', 'python3', 'dirname', 'mkdir', 'install', 'ln', 'date', 'sed',
+                 'tail', 'mv', 'awk', 'tr', 'sort', 'mktemp', 'cut', 'id', 'readlink',
+                 'cat', 'rm', 'wc', 'cp', 'touch', 'chmod', 'env', 'basename', 'head',
+                 'tee', 'grep'):
+        (commands/name).symlink_to('/usr/bin/' + name)
+    passwd = commands/'getent'
+    passwd.write_text('#!/bin/sh\nprintf "fixture:x:1000:1000::%s:/bin/sh\\n" "$HOME"\n')
+    passwd.chmod(0o755)
+    env = {'HOME': str(home), 'TTS_TARGET_HOME': str(home), 'PATH': str(commands),
+           'TTS_SKIP_SYSTEMD': '1', 'ATTS_INSTALL_GPU_RUNTIME': '0',
+           'TTS_CLI_SETUP_DIR': str(owner), 'TTS_TEST_DEPENDENT_FILE': hook_file}
+    argv = ['bash', str(ROOT/'install.sh')]
+    result = subprocess.run(argv + ['--select', components], env=env, text=True, capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    arguments = (home/'provider-call').read_text().splitlines()
+    assert arguments[arguments.index('--select') + 1] == base, arguments
+    assert (home/'provider-call-count').read_text().splitlines() == ['call']
+    assert os.access(home/'.local/bin'/kind, os.X_OK)
+    assert (home/hook_file).is_file()
+    (home/hook_file).unlink()
+    result = subprocess.run(argv + ['--reconfigure', components], env=env, text=True, capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert (home/hook_file).is_file()
+    assert (home/'provider-call-count').read_text().splitlines() == ['call']
+    print(None)
+
+
+def test_failed_prerequisite_blocks_its_hooks(tmp_path):
+    """A failed base installation leaves both dependent Codex hooks untouched.
+
+    Parameters: tmp_path - isolated installation root.
+    Returns: None.
+    """
+    print(f'tmp_path={tmp_path}')
+    home, owner = tmp_path/'home', tmp_path/'owner'
+    prepare_owner(home, owner)
+    env = {'HOME': str(home), 'TTS_TARGET_HOME': str(home), 'PATH': '/usr/bin:/bin',
+           'TTS_SKIP_SYSTEMD': '1', 'ATTS_INSTALL_GPU_RUNTIME': '0',
+           'TTS_CLI_SETUP_DIR': str(owner), 'TTS_TEST_OWNER_STATUS': '9'}
+    result = subprocess.run(['bash', str(ROOT/'install.sh'), '--select', 'codex_notify,codex_attention'],
+                            env=env, text=True, capture_output=True, timeout=20)
+    assert result.returncode != 0, result.stderr
+    assert (home/'provider-call-count').read_text().splitlines() == ['call']
+    assert not (home/'.codex').exists()
+    assert not (home/'.local/bin/agent-tts').exists()
+    print(None)
+
+
+def test_fresh_provider_checkout_can_be_fetched_or_kept_offline(tmp_path):
+    """Fetch a missing provider checkout only when checkout fetching is enabled.
+
+    Parameters: tmp_path - isolated installation and Git repository root.
+    Returns: None.
+    """
+    print(f'tmp_path={tmp_path}')
+    home, seed, checkout = tmp_path/'home', tmp_path/'seed', tmp_path/'projects/owner'
+    prepare_owner(home, seed)
+    subprocess.run(['git', 'init', '-q', str(seed)], check=True)
+    subprocess.run(['git', '-C', str(seed), 'add', 'install.sh'], check=True)
+    subprocess.run(['git', '-C', str(seed), '-c', 'user.name=Test',
+                    '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Fixture'], check=True)
+    env = {'HOME': str(home), 'TTS_TARGET_HOME': str(home), 'PATH': '/usr/bin:/bin',
+           'TTS_SKIP_SYSTEMD': '1', 'ATTS_INSTALL_GPU_RUNTIME': '0',
+           'TTS_CLI_SETUP_DIR': str(checkout), 'TTS_CLI_SETUP_REPOSITORY': seed.as_uri()}
+    argv = ['bash', str(ROOT/'install.sh'), '--select', 'codex_notify']
+    result = subprocess.run(argv, env=dict(env, TTS_CLI_SETUP_OFFLINE='1'), text=True,
+                            capture_output=True, timeout=20)
+    assert result.returncode != 0 and 'missing in offline mode' in result.stderr, result.stderr
+    assert not checkout.exists() and not (home/'.codex').exists()
+    result = subprocess.run(argv, env=env, text=True, capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert (checkout/'.git').is_dir() and (home/'.codex/hooks.json').is_file()
     print(None)
