@@ -2,6 +2,11 @@
 
 This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
 
+Each selected Codex, Claude Code, Cline, or Grok hook requires its matching CLI.
+The installer reuses an existing executable or installs the missing CLI
+through the setup owner before writing the hook. The speech engine can be
+installed independently. [CLI setup owner](https://github.com/mikaeltorni/linux_codex_claude_code_setup)
+
 [![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/commits/master)
 [![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/graphs/commit-activity)
 [![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/issues)
@@ -298,10 +303,10 @@ and terminal titles, and unbounded text previously aborted the launch with
 
 ```bash
 bash install.sh              # terminal: offer missing Codex/Claude, then choose voices
-bash install.sh --install-harnesses codex,claude # install both native CLIs and configure TTS
+bash install.sh --install-harnesses codex,claude # ensure both CLIs are available, then configure TTS
 bash install.sh --install-harnesses codex  # install Codex only, then sync detected hooks
 bash install.sh --install-harnesses claude # install Claude only, then sync detected hooks
-bash install.sh --install-harnesses missing # install only missing native CLIs, then sync
+bash install.sh --install-harnesses missing # add missing Codex and Claude CLIs, then sync
 bash install.sh --install-harnesses none # skip CLI installation, sync detected hooks
 bash install.sh --sync-harnesses  # detected harnesses, saved voices, no prompts
 bash install.sh --prepare-speech # install speech runtime/models, then sync hooks
@@ -310,7 +315,8 @@ tts-reconcile                # refresh enabled hooks without building/downloadin
 bash install.sh --default    # legacy component defaults, no prompts
 bash install.sh --all        # install every component
 bash install.sh --list-components
-bash install.sh --select engine,claude_stop   # install exactly these
+bash install.sh --select engine,claude_stop   # ensure Claude Code, then configure the Stop hook
+bash install.sh --reconfigure codex_notify   # ensure Codex, then reapply its lifecycle hooks
 ```
 
 On a terminal, `bash install.sh` first offers **skip** or **install** for each
@@ -325,15 +331,19 @@ voice selection; the default is `ask`.
 
 Native CLI installation belongs to
 [`linux_codex_claude_code_setup`](https://github.com/mikaeltorni/linux_codex_claude_code_setup).
-This installer delegates its barebones `codex_cli` / `claude_code` components,
-then verifies each selected command with `--version` before configuring TTS.
-It reuses a sibling or `~/projects/linux_codex_claude_code_setup` checkout,
-or clones that repository when absent. Private repositories require configured
-Git credentials or a transferred checkout; the provider repository was private
-during the October 2026 VM verification, so anonymous cloning was unavailable.
-`TTS_CLI_SETUP_DIR=/path/to/checkout` explicitly selects an existing checkout;
-`TTS_CLI_SETUP_REPOSITORY` overrides the clone URL. No credentials are copied
-or requested by the TTS installer.
+The installer delegates Codex and Claude Code to its barebones
+components and Cline and Grok to its standard installer. Explicit
+`--install-harnesses` lists accept any combination of `codex`, `claude`, `cline`,
+and `grok`. Newly installed commands must pass `--version` before their hooks
+are written. An executable already on PATH or in the target user's
+`~/.local/bin` is reused. Cline and Grok installation uses the current
+account's home directory.
+
+The installer reuses a sibling or `~/projects/linux_codex_claude_code_setup`
+checkout and clones the public installer if it is missing.
+`TTS_CLI_SETUP_DIR=/path/to/checkout` selects a checkout,
+`TTS_CLI_SETUP_REPOSITORY` overrides the clone URL, and
+`TTS_CLI_SETUP_OFFLINE=1` requires an existing checkout when a CLI is missing.
 
 For a fresh Ubuntu machine, install the optional provider bootstrap prerequisites
 separately, then run the TTS installer as your normal desktop user:
@@ -357,8 +367,9 @@ are reported separately when absent; the user-level installer never runs sudo.
 
 The standalone terminal, `--install-harnesses`, `--prepare-speech`, `--sync-harnesses`, and
 `--disable-harnesses` paths do not need the shared component framework when run
-as a normal user. Legacy component commands and sudo-chain targeting still use
-that framework. `--install-harnesses=VALUE` also accepts the selectors above;
+as a normal user. Component commands and sudo-chain targeting use the framework. When a
+component selection includes hooks, only the matching CLIs are required.
+`--default` and `--all` include hooks for all four CLIs. `--install-harnesses=VALUE` also accepts the selectors above;
 `ask` is accepted with a real terminal. Unattended calls should use explicit
 providers, `missing`, or `none`. Delegated failures propagate before TTS hooks
 are enabled; provider installation itself may already have made changes.

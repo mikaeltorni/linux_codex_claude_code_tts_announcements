@@ -38,6 +38,14 @@ from Qwen; preserve that separation when touching voice defaults.
 
 # Install wiring and idempotent migration
 
+Each selected provider hook requires an executable for that provider. Check
+the target account's installed commands first, delegate a missing CLI to
+`linux_codex_claude_code_setup`, and verify it before applying the hook.
+A failed prerequisite prevents its hooks from being written. Keep the
+standalone speech and detection-only synchronization paths available without
+provisioning any CLI. Describe this dependency directly under the Mt_stack
+attribution in the root README.
+
 This repository is **clone-only**: the master clones it first, and Agent Command
 Center installs it through its optional (default-off) `tts_announcements`
 component. Do not add it to the master's direct `INSTALL_REPOS`.
