@@ -51,7 +51,7 @@ ISC_COMPONENTS=(
   "codex_attention|Codex PermissionRequest attention hook (hooks.json)|on|configure_codex_attention_hook|detect_codex_attention|uninstall_codex_attention|Codex hooks"
   "grok_notify|Grok lifecycle and attention hooks (config.toml)|on|configure_grok_notify_hook|detect_grok_notify|uninstall_grok_notify|Grok hooks"
   "claude_session_start|Claude Code SessionStart hook|on|configure_claude_session_start_hook|detect_claude_session_start|uninstall_claude_session_start|Claude Code hooks"
-  "claude_stop|Claude Code Stop hook|on|configure_claude_stop_hook|detect_claude_stop|uninstall_claude_stop|Claude Code hooks"
+  "claude_stop|Claude Code Stop and StopFailure hooks|on|configure_claude_stop_hook|detect_claude_stop|uninstall_claude_stop|Claude Code hooks"
   "claude_subagent_stop|Claude Code SubagentStop hook|on|configure_claude_subagent_stop_hook|detect_claude_subagent_stop|uninstall_claude_subagent_stop|Claude Code hooks"
   "claude_user_prompt|Claude Code UserPromptSubmit title hook|on|configure_claude_user_prompt_hook|detect_claude_user_prompt|uninstall_claude_user_prompt|Claude Code hooks"
   "claude_notification|Claude Code ask-for-further-changes hook|on|configure_claude_notification_hook|detect_claude_notification|uninstall_claude_notification|Claude Code hooks"

@@ -335,6 +335,7 @@ def _prune_generated(hooks: dict[str, Any], event: str, generated_commands: set[
 DEFAULT_CLAUDE_EVENTS = (
     "SessionStart",
     "Stop",
+    "StopFailure",
     "SubagentStop",
     "UserPromptSubmit",
     "Notification",

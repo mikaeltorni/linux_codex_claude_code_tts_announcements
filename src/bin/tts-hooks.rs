@@ -56,9 +56,10 @@ fn codex_hooks(path: &Path, command: &str, events: &[String]) -> Result<(), Stri
     write_pretty(path, &Value::Object(settings))
 }
 
+const DEFAULT_CLAUDE_EVENTS: [&str; 6] = ["SessionStart", "Stop", "StopFailure", "SubagentStop", "UserPromptSubmit", "Notification"];
+
 fn claude_hooks(path: &Path, command: &str, events: &[String]) -> Result<(), String> {
-    let defaults = ["SessionStart", "Stop", "SubagentStop", "UserPromptSubmit", "Notification"];
-    let events: Vec<&str> = if events.is_empty() { defaults.to_vec() } else { events.iter().map(String::as_str).collect() };
+    let events: Vec<&str> = if events.is_empty() { DEFAULT_CLAUDE_EVENTS.to_vec() } else { events.iter().map(String::as_str).collect() };
     let mut settings = read_object(path);
     let hooks = object_entry(&mut settings, "hooks");
     for event in events {
@@ -151,8 +152,7 @@ fn remove_codex_hooks(path: &Path, events: &[String]) -> Result<(), String> {
 }
 
 fn remove_claude(path: &Path, _command: &str, events: &[String]) -> Result<(), String> {
-    let defaults = ["SessionStart", "Stop", "SubagentStop", "UserPromptSubmit", "Notification"];
-    let events: Vec<&str> = if events.is_empty() { defaults.to_vec() } else { events.iter().map(String::as_str).collect() };
+    let events: Vec<&str> = if events.is_empty() { DEFAULT_CLAUDE_EVENTS.to_vec() } else { events.iter().map(String::as_str).collect() };
     let mut settings = read_object(path);
     if let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
         for event in events {
