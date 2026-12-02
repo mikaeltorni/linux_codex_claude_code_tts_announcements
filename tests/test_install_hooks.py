@@ -11,6 +11,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 
+def seed_installed_providers(home, *kinds):
+    """Provide existing native CLIs in an isolated user's local bin directory.
+
+    Parameters: home - isolated target home; kinds - provider executable names.
+    Returns: None.
+    """
+    print(f'home={home}, kinds={kinds}')
+    directory = home / '.local/bin'
+    directory.mkdir(parents=True, exist_ok=True)
+    for kind in kinds:
+        command = directory / kind
+        command.write_text('#!/bin/sh\nexit 0\n')
+        command.chmod(0o755)
+    print(None)
+
+
 def test_standalone_checkout_uses_packaged_component_framework(tmp_path):
     """Discover speech components without a private framework clone.
 
@@ -34,6 +50,7 @@ def test_standalone_checkout_uses_packaged_component_framework(tmp_path):
 def test_installer_writes_config_hooks_without_replacing_binaries(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
+    seed_installed_providers(home, "codex", "claude", "cline", "grok")
     codex_config = home / ".codex/config.toml"
     codex_hooks = home / ".codex/hooks.json"
     claude_settings = home / ".claude/settings.json"
@@ -74,6 +91,9 @@ def test_installer_writes_config_hooks_without_replacing_binaries(tmp_path):
         cwd=ROOT,
         env={
             "HOME": str(home),
+            "TTS_SKIP_SYSTEMD": "1",
+            "ATTS_INSTALL_GPU_RUNTIME": "0",
+            "TTS_INSTALL_SPEECH_RUNTIME": "0",
             "TTS_TARGET_HOME": str(home),
             "TTS_LOG_DIR": str(tmp_path / "install-log"),
             "CODEX_CONFIG_FILE": str(codex_config),
@@ -92,6 +112,9 @@ def test_installer_writes_config_hooks_without_replacing_binaries(tmp_path):
         cwd=ROOT,
         env={
             "HOME": str(home),
+            "TTS_SKIP_SYSTEMD": "1",
+            "ATTS_INSTALL_GPU_RUNTIME": "0",
+            "TTS_INSTALL_SPEECH_RUNTIME": "0",
             "TTS_TARGET_HOME": str(home),
             "TTS_LOG_DIR": str(tmp_path / "install-log"),
             "CODEX_CONFIG_FILE": str(codex_config),
@@ -161,6 +184,7 @@ def test_single_hook_component_installs_core_and_only_that_hook(tmp_path):
     """
     home = tmp_path / "home"
     home.mkdir()
+    seed_installed_providers(home, "claude")
     claude_settings = home / ".claude/settings.json"
     codex_config = home / ".codex/config.toml"
 
@@ -194,6 +218,7 @@ def test_single_hook_component_installs_core_and_only_that_hook(tmp_path):
 def test_codex_hooks_migrate_every_existing_account_home(tmp_path):
     """Primary and numbered Codex homes must share the lifecycle contract."""
     home = tmp_path / "home"
+    seed_installed_providers(home, "codex")
     primary = home / ".codex"
     secondary = home / ".codex-account-2"
     for codex_home in (primary, secondary):
@@ -473,6 +498,7 @@ def test_cline_hook_components_install_executable_global_hooks(tmp_path):
     """Cline lifecycle components should use its documented global hook path."""
     home = tmp_path / "home"
     home.mkdir()
+    seed_installed_providers(home, "cline")
     result = subprocess.run(
         [
             "bash",
@@ -566,6 +592,7 @@ def test_cline_pre_tool_use_hook_gates_notifier_on_ask_question(tmp_path):
     """The PreToolUse hook only invokes the notifier for the ask_question tool."""
     home = tmp_path / "home"
     home.mkdir()
+    seed_installed_providers(home, "cline")
     result = subprocess.run(
         [
             "bash",
@@ -771,6 +798,7 @@ def test_hook_commands_preserve_install_paths_with_spaces(tmp_path):
     """Every hook format must keep a spaced notify-script path as one argument."""
     home = tmp_path / "home with spaces"
     home.mkdir()
+    seed_installed_providers(home, "codex", "claude", "cline", "grok")
     env = {
         "HOME": str(home),
         "TTS_TARGET_HOME": str(home),

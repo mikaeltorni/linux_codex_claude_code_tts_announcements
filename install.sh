@@ -61,7 +61,7 @@ main() {
       local selection status=0
       if [ "$1" = --install-harnesses ] && [ "$#" -eq 2 ]; then selection="$2"
       elif [ "$#" -eq 1 ] && [[ "$1" == --install-harnesses=* ]]; then selection="${1#*=}"
-      else printf 'Usage: bash install.sh --install-harnesses {codex,claude,missing,none}\n' >&2; return 2; fi
+      else printf 'Usage: bash install.sh --install-harnesses LIST|missing|none\n' >&2; return 2; fi
       tts_prepare_providers "$selection" || status=$?
       if [ "$status" -ne 0 ]; then printf '%s\n' "$status" >&2; return "$status"; fi
       tts_install_speech_runtime
@@ -108,7 +108,7 @@ main() {
 case "${1:-}" in
   --help|-h)
     printf 'Manual terminal install: offer missing Codex/Claude CLIs, then choose voices with arrow keys.\n'
-    printf '  --install-harnesses codex,claude  Install selected native CLIs and configure TTS without prompts.\n'
+    printf '  --install-harnesses LIST         Install missing named CLIs (codex,claude,cline,grok) and configure TTS.\n'
     printf '  --install-harnesses missing      Install only missing Codex/Claude CLIs.\n'
     printf '  --install-harnesses none         Skip native CLI installation; configure detected harnesses.\n'
     printf '  --sync-harnesses     Apply hooks to detected harnesses using saved voices, without prompts.\n'

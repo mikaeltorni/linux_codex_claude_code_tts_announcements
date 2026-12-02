@@ -307,10 +307,15 @@ _tts_configure_codex_lifecycle_home() {
 }
 
 # Migrate Codex from the response-level notify callback to lifecycle hooks.
+# Parameters: none
+# Returns: zero after configuration, or the prerequisite failure status.
 configure_codex_notify_block() {
+  printf 'parameters=%s\n' none >&2
+  local status=0
+  tts_require_harness codex || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   local home command codex_home config_file hooks_file lifecycle_command
   home="$(tts_target_home)"
-  ensure_tts_core
+  ensure_tts_core || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   command="$(tts_hook_command)"
   if [ -n "${CODEX_CONFIG_FILE:-}${CODEX_HOOKS_FILE:-}" ]; then
     config_file="${CODEX_CONFIG_FILE:-$home/.codex/config.toml}"
@@ -322,13 +327,16 @@ configure_codex_notify_block() {
     tts_run_hooks \
       codex-hooks "$hooks_file" "$lifecycle_command" UserPromptSubmit Stop
     tts_msg "Configured Codex UserPromptSubmit/Stop hooks in $hooks_file"
-    return
+    printf '0\n' >&2
+    return 0
   fi
   _tts_configure_codex_lifecycle_home "$home/.codex" "$command"
   for codex_home in "$home"/.codex-account-*; do
     [ -d "$codex_home" ] || continue
     _tts_configure_codex_lifecycle_home "$codex_home" "$command"
   done
+  printf '0\n' >&2
+  return 0
 }
 
 _tts_configure_codex_attention_home() {
@@ -342,10 +350,15 @@ _tts_configure_codex_attention_home() {
 }
 
 # Merge the Codex PermissionRequest attention hook in hooks.json.
+# Parameters: none
+# Returns: zero after configuration, or the prerequisite failure status.
 configure_codex_attention_hook() {
+  printf 'parameters=%s\n' none >&2
+  local status=0
+  tts_require_harness codex || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   local home hooks_file command attention_command codex_home
   home="$(tts_target_home)"
-  ensure_tts_core
+  ensure_tts_core || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   command="$(tts_hook_command)"
   if [ -n "${CODEX_HOOKS_FILE:-}" ]; then
     hooks_file="$CODEX_HOOKS_FILE"
@@ -354,27 +367,37 @@ configure_codex_attention_hook() {
     tts_run_hooks \
       codex-hooks "$hooks_file" "$attention_command" PermissionRequest
     tts_msg "Configured Codex attention hook in $hooks_file"
-    return
+    printf '0\n' >&2
+    return 0
   fi
   _tts_configure_codex_attention_home "$home/.codex" "$command"
   for codex_home in "$home"/.codex-account-*; do
     [ -d "$codex_home" ] || continue
     _tts_configure_codex_attention_home "$codex_home" "$command"
   done
+  printf '0\n' >&2
+  return 0
 }
 
 # Register one Claude Code lifecycle event's notify hook. Each event is its own
 # selectable component; the writer prunes/re-adds only the named event so the
 # components compose without clobbering each other.
+# Parameters: $1 - Claude lifecycle event.
+# Returns: zero after configuration, or the prerequisite failure status.
 configure_claude_event_hook() {
+  printf 'parameters=%s\n' "$*" >&2
+  local status=0
+  tts_require_harness claude || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   local event="$1" home settings_file command
   home="$(tts_target_home)"
   settings_file="${CLAUDE_SETTINGS_FILE:-$home/.claude/settings.json}"
-  ensure_tts_core
+  ensure_tts_core || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   command="$(tts_hook_command)"
   mkdir -p "$(dirname "$settings_file")"
   tts_run_hooks claude "$settings_file" "$command" "$event"
   tts_msg "Configured Claude Code $event hook in $settings_file"
+  printf '0\n' >&2
+  return 0
 }
 
 configure_claude_session_start_hook() { configure_claude_event_hook SessionStart; }
@@ -386,12 +409,17 @@ configure_claude_notification_hook()  { configure_claude_event_hook Notification
 # Register one Cline lifecycle event as an executable global hook. Cline's
 # documented Linux hook contract uses extensionless event-named files under
 # ~/.cline/hooks and exchanges JSON over stdin/stdout.
+# Parameters: $1 - Cline lifecycle event, $2 - optional tool filter.
+# Returns: zero after configuration, or the prerequisite failure status.
 configure_cline_event_hook() {
+  printf 'parameters=%s\n' "$*" >&2
+  local status=0
+  tts_require_harness cline || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   local event="$1" filter_tool="${2:-}" home hooks_dir hook_file command
   home="$(tts_target_home)"
   hooks_dir="${CLINE_HOOKS_DIR:-$home/.cline/hooks}"
   hook_file="$hooks_dir/$event"
-  ensure_tts_core
+  ensure_tts_core || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   command="$(tts_hook_command)"
   mkdir -p "$hooks_dir"
   local py_args=(cline "$hook_file" "$command")
@@ -399,21 +427,30 @@ configure_cline_event_hook() {
   tts_run_hooks \
     "${py_args[@]}"
   tts_msg "Configured Cline $event hook in $hook_file"
+  printf '0\n' >&2
+  return 0
 }
 
 # Write the generated Grok notification-hook block in ~/.grok/config.toml.
 # Grok's [[ui.notifications.hooks]] contract passes GROK_EVENT / GROK_MESSAGE /
 # GROK_SESSION_ID in the environment, so the notifier runs with --grok and no
 # stdin payload.
+# Parameters: none
+# Returns: zero after configuration, or the prerequisite failure status.
 configure_grok_notify_hook() {
+  printf 'parameters=%s\n' none >&2
+  local status=0
+  tts_require_harness grok || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   local home config_file command
   home="$(tts_target_home)"
   config_file="${GROK_CONFIG_FILE:-$home/.grok/config.toml}"
-  ensure_tts_core
+  ensure_tts_core || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   command="env CODEX_AGENT_KIND=grok CODEX_AGENT_LABEL=grok $(tts_hook_command)"
   mkdir -p "$(dirname "$config_file")"
   tts_run_hooks grok "$config_file" "$command"
   tts_msg "Configured Grok notification hooks in $config_file"
+  printf '0\n' >&2
+  return 0
 }
 
 configure_cline_task_start_hook()   { configure_cline_event_hook TaskStart; }
@@ -725,13 +762,31 @@ uninstall_cline_user_prompt()   { _tts_remove_cline_event UserPromptSubmit; }
 uninstall_cline_pre_tool_use()  { _tts_remove_cline_event PreToolUse; }
 
 # Delegate optional native CLI provisioning to the standalone provider owner.
-# Parameters: $1 - ask, missing, none, or comma-separated codex/claude names.
+# Parameters: $1 - ask, missing, none, or comma-separated native CLI names.
 # Returns: delegated installer status; 130 means selection cancellation.
 tts_prepare_providers() {
   printf 'selection=%s\n' "$1" >&2
   local status=0
   PYTHONPATH="$SCRIPT_DIR/lib" python3 -m tts_announcements.providers \
     --home "$(tts_target_home)" --selection "$1" || status=$?
+  printf '%s\n' "$status" >&2
+  return "$status"
+}
+
+# Remember the result per runtime while applying the current component selection.
+declare -A TTS_HARNESS_STATUS=()
+
+# Ensure the selected hook's CLI is available before writing its configuration.
+# Parameters: $1 - native CLI name.
+# Returns: zero when available, or the setup owner's failure status.
+tts_require_harness() {
+  printf 'harness=%s\n' "$1" >&2
+  local harness="$1" status=0
+  if [[ ! -v TTS_HARNESS_STATUS[$harness] ]]; then
+    tts_prepare_providers "$harness" || status=$?
+    TTS_HARNESS_STATUS[$harness]="$status"
+  fi
+  status="${TTS_HARNESS_STATUS[$harness]}"
   printf '%s\n' "$status" >&2
   return "$status"
 }
@@ -757,7 +812,7 @@ tts_install_speech_runtime() {
 tts_install_codex_cli() {
   printf 'parameters=none\n' >&2
   local status=0
-  tts_prepare_providers codex || status=$?
+  tts_require_harness codex || status=$?
   export PATH="$(tts_target_home)/.local/bin:$PATH"
   printf '%s\n' "$status" >&2
   return "$status"
@@ -769,7 +824,7 @@ tts_install_codex_cli() {
 tts_install_claude_cli() {
   printf 'parameters=none\n' >&2
   local status=0
-  tts_prepare_providers claude || status=$?
+  tts_require_harness claude || status=$?
   export PATH="$(tts_target_home)/.local/bin:$PATH"
   printf '%s\n' "$status" >&2
   return "$status"
