@@ -315,7 +315,7 @@ tts-reconcile                # refresh enabled hooks without building/downloadin
 bash install.sh --default    # legacy component defaults, no prompts
 bash install.sh --all        # install every component
 bash install.sh --list-components
-bash install.sh --select engine,claude_stop   # ensure Claude Code, then configure the Stop hook
+bash install.sh --select engine,claude_stop   # ensure Claude Code, then configure its completion hooks
 bash install.sh --reconfigure codex_notify   # ensure Codex, then reapply its lifecycle hooks
 ```
 
@@ -447,7 +447,7 @@ that core**, so the program works no matter which subset you pick.
 | `codex_attention` | Codex `PermissionRequest` attention hook in primary and numbered account homes |
 | `grok_notify` | Grok `[[ui.notifications.hooks]]` lifecycle block in `~/.grok/config.toml` (start/finish/attention via `$GROK_EVENT`) |
 | `claude_session_start` | Claude Code `SessionStart` hook |
-| `claude_stop` | Claude Code `Stop` hook |
+| `claude_stop` | Claude Code `Stop` and `StopFailure` hooks |
 | `claude_subagent_stop` | Claude Code `SubagentStop` hook |
 | `claude_user_prompt` | Claude Code `UserPromptSubmit` hook |
 | `claude_notification` | Claude Code `Notification` hook |
@@ -458,6 +458,11 @@ that core**, so the program works no matter which subset you pick.
 | `cline_task_error` | Cline `TaskError` hook (supported by current CLI releases) |
 | `cline_user_prompt` | Cline `UserPromptSubmit` hook |
 | `cline_pre_tool_use` | Cline `PreToolUse` hook — speaks an attention prompt when Cline calls `ask_question` |
+
+Claude Code reports API failures through `StopFailure`. For an ACC-tracked
+turn, the notifier forwards an unsuccessful completion to the same tracker
+as the normal `Stop` hook. An API failure does not play a successful finish
+announcement.
 
 The Claude and Codex hook writers are idempotent and preserve unrelated
 user-authored hooks; reruns also remove the retired Agent Command Center
