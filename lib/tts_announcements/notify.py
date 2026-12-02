@@ -665,12 +665,10 @@ def handle_claude(payload: dict[str, Any]) -> int:
     Routes the ``hook_event_name`` to the matching tracker action: session
     start/finish announcements, terminal title updates, and attention prompts.
 
-    Args:
-        payload: Decoded Claude Code hook JSON object.
-
-    Returns:
-        int: Always ``0`` (hook exit code; notify hooks never fail the run).
+    Parameters: payload - decoded Claude Code hook JSON object.
+    Returns: zero after dispatch or suppression.
     """
+    print(f"payload={object.__repr__(payload)}", file=sys.stderr)
     event = payload.get("hook_event_name", "")
     context = context_for(payload, "claude")
     feature_key = runtime_feature_key(normalize_text(str(payload.get("session_id", ""))))
@@ -685,6 +683,13 @@ def handle_claude(payload: dict[str, Any]) -> int:
     # must never finish the parent turn or consume its announcement dedupe.
     if event == "SubagentStop":
         log.debug("skip child completion; parent turn remains active", component=LOG_COMPONENT)
+        print(0, file=sys.stderr)
+        return 0
+
+    if event == "StopFailure":
+        if lifecycle_is_tracker_managed() and not payload.get("subagent_id"):
+            notify_turn_complete(status=1, turn_id=str(payload.get("turn_id") or ""))
+        print(0, file=sys.stderr)
         return 0
 
     if lifecycle_is_tracker_managed() and event in {"SessionStart", "Stop"}:
@@ -703,6 +708,7 @@ def handle_claude(payload: dict[str, Any]) -> int:
                 f"tracker-managed Claude lifecycle event={event} delegated",
                 component=LOG_COMPONENT,
             )
+        print(0, file=sys.stderr)
         return 0
 
     if event == "SessionStart":
@@ -738,6 +744,7 @@ def handle_claude(payload: dict[str, Any]) -> int:
                 f"skip non-input notification type={notification_type}",
                 component=LOG_COMPONENT,
             )
+            print(0, file=sys.stderr)
             return 0
         raw_message = normalize_text(str(payload.get("message", "")))
         # Claude fires a Notification both for genuine attention (permission
@@ -749,9 +756,11 @@ def handle_claude(payload: dict[str, Any]) -> int:
                 f"skip clarify for idle notification: {raw_message!r}",
                 component=LOG_COMPONENT,
             )
+            print(0, file=sys.stderr)
             return 0
         default_message = f"{context.label.capitalize()} needs your attention"
         clarify(context, raw_message or default_message)
+    print(0, file=sys.stderr)
     return 0
 
 

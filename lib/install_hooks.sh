@@ -379,29 +379,28 @@ configure_codex_attention_hook() {
   return 0
 }
 
-# Register one Claude Code lifecycle event's notify hook. Each event is its own
-# selectable component; the writer prunes/re-adds only the named event so the
-# components compose without clobbering each other.
-# Parameters: $1 - Claude lifecycle event.
-# Returns: zero after configuration, or the prerequisite failure status.
+# Register the selected component’s Claude Code lifecycle hooks. The writer
+# replaces only managed entries for the named events.
+# Parameters: $@ - Claude lifecycle events selected by this component.
+# Returns: zero after configuration, or the prerequisite or hook-writer failure status.
 configure_claude_event_hook() {
   printf 'parameters=%s\n' "$*" >&2
   local status=0
   tts_require_harness claude || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
-  local event="$1" home settings_file command
+  local home settings_file command
   home="$(tts_target_home)"
   settings_file="${CLAUDE_SETTINGS_FILE:-$home/.claude/settings.json}"
   ensure_tts_core || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
   command="$(tts_hook_command)"
   mkdir -p "$(dirname "$settings_file")"
-  tts_run_hooks claude "$settings_file" "$command" "$event"
-  tts_msg "Configured Claude Code $event hook in $settings_file"
+  tts_run_hooks claude "$settings_file" "$command" "$@" || { status=$?; printf '%s\n' "$status" >&2; return "$status"; }
+  tts_msg "Configured Claude Code $* hooks in $settings_file"
   printf '0\n' >&2
   return 0
 }
 
 configure_claude_session_start_hook() { configure_claude_event_hook SessionStart; }
-configure_claude_stop_hook()          { configure_claude_event_hook Stop; }
+configure_claude_stop_hook()          { configure_claude_event_hook Stop StopFailure; }
 configure_claude_subagent_stop_hook() { configure_claude_event_hook SubagentStop; }
 configure_claude_user_prompt_hook()   { configure_claude_event_hook UserPromptSubmit; }
 configure_claude_notification_hook()  { configure_claude_event_hook Notification; }
@@ -622,7 +621,7 @@ _tts_claude_has_event() {
   _tts_json_has_event "$f" "$event"
 }
 detect_claude_session_start() { _tts_claude_has_event SessionStart; }
-detect_claude_stop()          { _tts_claude_has_event Stop; }
+detect_claude_stop()          { _tts_claude_has_event Stop && _tts_claude_has_event StopFailure; }
 detect_claude_subagent_stop() { _tts_claude_has_event SubagentStop; }
 detect_claude_user_prompt()   { _tts_claude_has_event UserPromptSubmit; }
 detect_claude_notification()  { _tts_claude_has_event Notification; }
@@ -733,14 +732,20 @@ uninstall_grok_notify() {
   tts_msg "Removing Grok notification hooks from $f"
   tts_run_hooks remove-grok "$f"
 }
+# Remove only managed Claude commands for the selected component.
+# Parameters: $@ - Claude lifecycle events to remove.
+# Returns: hook-writer exit status.
 _tts_remove_claude_event() {
-  local event="$1" f="${CLAUDE_SETTINGS_FILE:-$(tts_target_home)/.claude/settings.json}"
-  tts_msg "Removing Claude $event notify hook from $f"
+  printf 'parameters=%s\n' "$*" >&2
+  local status=0 f="${CLAUDE_SETTINGS_FILE:-$(tts_target_home)/.claude/settings.json}"
+  tts_msg "Removing Claude $* notify hooks from $f"
   tts_run_hooks \
-    remove-claude "$f" "$(tts_hook_command)" "$event"
+    remove-claude "$f" "$(tts_hook_command)" "$@" || status=$?
+  printf '%s\n' "$status" >&2
+  return "$status"
 }
 uninstall_claude_session_start() { _tts_remove_claude_event SessionStart; }
-uninstall_claude_stop()          { _tts_remove_claude_event Stop; }
+uninstall_claude_stop()          { _tts_remove_claude_event Stop StopFailure; }
 uninstall_claude_subagent_stop() { _tts_remove_claude_event SubagentStop; }
 uninstall_claude_user_prompt()   { _tts_remove_claude_event UserPromptSubmit; }
 uninstall_claude_notification()  { _tts_remove_claude_event Notification; }
