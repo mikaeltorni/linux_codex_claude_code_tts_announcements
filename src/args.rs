@@ -5,6 +5,7 @@
 use crate::wording::default_claude_voice;
 
 /// One parsed agent-tts command.
+#[derive(Debug)]
 pub enum Command {
     Voice {
         text: String,

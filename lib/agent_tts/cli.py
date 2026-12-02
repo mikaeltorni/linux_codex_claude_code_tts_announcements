@@ -47,18 +47,19 @@ def cmd_voice(args) -> int:
 
 
 def cmd_announce(args) -> int:
-    """Speak the shared start/finish wording for an agent turn.
+    """Speak shared lifecycle wording and guard duplicate unscoped finishes.
 
-    Wording composition (and the optional spoken completion message) lives here
-    so every runtime sounds identical. Prompt summarization and cross-turn
-    de-duplication remain the caller's responsibility; this verb speaks exactly
-    the announcement described by its arguments.
+    Parameters: args - parsed event, speech text, voice, and optional turn context.
+    Returns: zero for delivered or disabled speech, one for a playback failure.
     """
+    print(f"args={args}", file=sys.stderr)
     if engine.announcements_suppressed():
         engine.LOGGER.info("%s announcement suppressed by ATTS_SUPPRESS_ANNOUNCEMENTS", args.event)
+        print(0, file=sys.stderr)
         return 0
     if not engine.announcement_enabled(args.event):
         engine.LOGGER.info("%s announcement disabled by event settings", args.event)
+        print(0, file=sys.stderr)
         return 0
     text = engine.agent_announcement_text(
         args.label or "",
@@ -70,8 +71,23 @@ def cmd_announce(args) -> int:
         model_name=getattr(args, "model_name", "") or "",
     )
     if not text:
+        print(0, file=sys.stderr)
         return 0
-    return 0 if engine.speak(text, args.voice, _codex_home(args), play=True) else 1
+
+    # Legacy global observer requests carry only a finish message and voice.
+    # An observer has no individual turn identity to guarantee unique requests.
+    unscoped_finish = args.event == "finish" and not any(
+        (args.label, args.project_name, args.project_path, getattr(args, "model_name", None))
+    )
+    flag = "ATTS_PLAYBACK_ALREADY_DEDUPED"
+    saved = os.environ.pop(flag, None) if unscoped_finish else None
+    try:
+        result = 0 if engine.speak(text, args.voice, _codex_home(args), play=True) else 1
+    finally:
+        if saved is not None:
+            os.environ[flag] = saved
+    print(result, file=sys.stderr)
+    return result
 
 
 def cmd_clarify(args) -> int:

@@ -130,11 +130,11 @@ def tracker_path() -> Path:
     return result
 
 
-def run_tracker(args: list[str]) -> bool:
+def run_tracker(args: list[str]) -> bool | None:
     """Run ACC when available, or delegate standalone speech to agent-tts.
 
     Parameters: args - internally generated tracker operation arguments.
-    Returns: whether the selected owner succeeded; tracker failures never replay speech.
+    Returns: operation success, or None for a turn event with no tracker executable.
     """
     print(f'args={args}', file=sys.stderr)
     try:
@@ -145,6 +145,9 @@ def run_tracker(args: list[str]) -> bool:
             stderr=subprocess.DEVNULL,
         )
     except FileNotFoundError:
+        if args[:1] in (["turn-start"], ["turn-complete"]):
+            print(None, file=sys.stderr)
+            return None
         result = run_standalone_speech(args)
         print(result, file=sys.stderr)
         return result
@@ -180,9 +183,14 @@ def run_standalone_speech(args):
     if not args or args[0] not in ('announce', 'clarify'):
         print(False, file=sys.stderr)
         return False
-    local = Path.home() / '.local/bin/agent-tts'
-    command = str(local) if local.is_file() else shutil.which('agent-tts')
-    if command is None:
+    bundled = Path(__file__).absolute().parents[2] / "scripts/agent-tts"
+    local = Path.home() / ".local/bin/agent-tts"
+    installed = str(local) if local.is_file() else shutil.which("agent-tts")
+    if bundled.is_file():
+        command = [str(bundled)]
+    elif installed:
+        command = [installed]
+    else:
         print('Standalone speech unavailable: run bash install.sh --prepare-speech', file=sys.stderr)
         print(False, file=sys.stderr)
         return False
@@ -190,9 +198,13 @@ def run_standalone_speech(args):
     for flag, value in zip(args[1::2], args[2::2]):
         if flag != '--feature-key':
             arguments.extend((flag, value))
-    completed = subprocess.run([command, *arguments], check=False, timeout=120,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    result = completed.returncode == 0
+    try:
+        completed = subprocess.run([*command, *arguments], check=False, timeout=120,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        result = completed.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"Standalone speech failed: {exc}", file=sys.stderr)
+        result = False
     print(result, file=sys.stderr)
     return result
 
@@ -516,43 +528,37 @@ def update_title(prompt: str, context: RuntimeContext, feature_key: str = "") ->
 
 
 def notify_turn_complete(status: int = 0, turn_id: str = "") -> bool:
-    """Tell the tracker that a directly tracked Codex turn completed.
+    """Give the tracked turn's end event to ACC if it owns the run.
 
-    Args:
-        status: Exit status of the completed turn; ``0`` indicates success.
-        turn_id: Optional lifecycle turn identifier used to reject stale hooks.
-
-    Returns:
-        bool: ``True`` when the tracker reported success. ``False`` when no
-        ``CODEX_AGENT_RUN_ID`` token is set (nothing to report) or the tracker
-        failed.
+    Parameters: status - provider exit status; turn_id - optional native turn identifier.
+    Returns: whether ACC received the request, including a failed tracker invocation.
     """
+    print(f"status={status}, turn_id={turn_id}", file=sys.stderr)
     token = os.environ.get("CODEX_AGENT_RUN_ID", "")
     if not token:
         log.debug("no run token; skipping turn-complete", component=LOG_COMPONENT)
+        print(False, file=sys.stderr)
         return False
     args = ["turn-complete", "--status", str(status), "--token", token]
     normalized_turn_id = normalize_text(turn_id)
     if normalized_turn_id:
         args.extend(["--turn-id", normalized_turn_id])
-    return run_tracker(args)
+    handled = run_tracker(args) is not None
+    print(handled, file=sys.stderr)
+    return handled
 
 
 def notify_turn_start(prompt: str = "", turn_id: str = "") -> bool:
-    """Tell the tracker that a new turn started in a tracked session.
+    """Give the tracked turn's start event to ACC if it owns the run.
 
-    Args:
-        prompt: Optional user prompt text for per-turn integrations such as
-            phrase_automation commit mark-done.
-        turn_id: Optional lifecycle turn identifier used to deduplicate hooks.
-
-    Returns:
-        bool: ``True`` when the tracker reported success. ``False`` when no
-        ``CODEX_AGENT_RUN_ID`` token is set or the tracker failed.
+    Parameters: prompt - optional submitted text; turn_id - optional native turn identifier.
+    Returns: whether ACC received the request, including a failed tracker invocation.
     """
+    print(f"prompt={prompt}, turn_id={turn_id}", file=sys.stderr)
     token = os.environ.get("CODEX_AGENT_RUN_ID", "")
     if not token:
         log.debug("no run token; skipping turn-start", component=LOG_COMPONENT)
+        print(False, file=sys.stderr)
         return False
     args = ["turn-start", "--token", token]
     normalized_turn_id = normalize_text(turn_id)
@@ -561,7 +567,9 @@ def notify_turn_start(prompt: str = "", turn_id: str = "") -> bool:
     normalized_prompt = clip_text(prompt)
     if normalized_prompt:
         args.extend(["--prompt", normalized_prompt])
-    return run_tracker(args)
+    handled = run_tracker(args) is not None
+    print(handled, file=sys.stderr)
+    return handled
 
 
 def transcript_prompt(transcript_path: str) -> str:
