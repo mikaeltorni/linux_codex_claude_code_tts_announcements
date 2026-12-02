@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// One request for the synthesis engine.
+#[derive(Debug)]
 pub struct Speech<'a> {
     pub text: &'a str,
     pub voice: &'a str,
@@ -17,22 +18,30 @@ pub struct Speech<'a> {
     pub play: bool,
     pub ignore_silent: bool,
     pub workspace: Option<&'a str>,
+    pub guard_replays: bool,
 }
 
 /// Speak one sentence, or record it when a test capture file is set.
 ///
 /// Parameters: speech - the sentence, voice, and playback flags.
-///
 /// Returns: true when the sentence was recorded or the engine accepted it.
 pub fn speak(speech: Speech<'_>) -> bool {
+    eprintln!("speech={speech:?}");
     if let Ok(path) = env::var("ATTS_SPEAK_RECORD") {
-        return record(&path, speech.text, speech.voice);
+        let result = record(&path, speech.text, speech.voice);
+        eprintln!("{result}");
+        return result;
     }
     let Some(lib) = python_lib() else {
+        eprintln!("false");
         return false;
     };
     let workspace = speech.workspace.unwrap_or("\u{1f}");
-    let status = Command::new("python3")
+    let mut command = Command::new("python3");
+    if speech.guard_replays {
+        command.env_remove("ATTS_PLAYBACK_ALREADY_DEDUPED");
+    }
+    let status = command
         .arg("-c")
         .arg(PYTHON_SPEAK)
         .arg(lib)
@@ -43,7 +52,9 @@ pub fn speak(speech: Speech<'_>) -> bool {
         .arg(if speech.ignore_silent { "1" } else { "0" })
         .arg(workspace)
         .status();
-    matches!(status, Ok(status) if status.success())
+    let result = matches!(status, Ok(status) if status.success());
+    eprintln!("{result}");
+    result
 }
 
 fn record(path: &str, text: &str, voice: &str) -> bool {

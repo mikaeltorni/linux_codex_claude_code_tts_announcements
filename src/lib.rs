@@ -25,9 +25,21 @@ pub fn run(args: Vec<String>) -> i32 {
     }
 }
 
+/// Run the operation selected by the command parser.
+/// Parameters: command - parsed CLI command and arguments.
+/// Returns: the operation's exit status.
 fn execute(command: Command) -> i32 {
-    match command {
-        Command::Voice { text, voice, codex_home, play, workspace } => speak_exit(&text, &voice, &codex_home, play, false, workspace.as_deref()),
+    eprintln!("command={command:?}");
+    let result = match command {
+        Command::Voice { text, voice, codex_home, play, workspace } => speak_exit(Speech {
+            text: &text,
+            voice: &voice,
+            codex_home: &codex_home,
+            play,
+            ignore_silent: false,
+            workspace: workspace.as_deref(),
+            guard_replays: false,
+        }),
         Command::Announce {
             event,
             voice,
@@ -48,14 +60,22 @@ fn execute(command: Command) -> i32 {
                 play: false,
                 ignore_silent: true,
                 workspace: None,
+                guard_replays: false,
             });
             0
         }
         Command::Speed { value } => speed(value.as_deref()),
         Command::Volume { value } => volume(value.as_deref()),
-    }
+    };
+    eprintln!("{result}");
+    result
 }
 
+/// Speak a lifecycle event after applying the speech settings.
+/// Parameters: event - start or finish; voice - synthesis voice; codex_home - model lookup path;
+/// label - agent label; project_name - project label; project_path - project folder;
+/// completion_message - explicit finish text; model_name - spoken model label.
+/// Returns: zero when delivered or disabled, one on playback failure.
 fn announce(
     event: &str,
     voice: &str,
@@ -66,27 +86,65 @@ fn announce(
     completion_message: &str,
     model_name: &str,
 ) -> i32 {
+    eprintln!("event={event:?} voice={voice:?} codex_home={codex_home:?} label={label:?} project_name={project_name:?} project_path={project_path:?} completion_message={completion_message:?} model_name={model_name:?}");
     if wording::announcements_suppressed() || !wording::announcement_enabled(event) {
+        eprintln!("0");
         return 0;
     }
     let text = wording::announcement_text(label, project_name, event, project_path, completion_message, model_name);
     if text.is_empty() {
+        eprintln!("0");
         return 0;
     }
-    speak_exit(&text, voice, codex_home, true, false, None)
+    // A global observer finish carries no individual turn context.
+    let guard_replays = event == "finish" && [label, project_name, project_path, model_name]
+        .iter().all(|value| value.is_empty());
+    let result = speak_exit(Speech {
+        text: &text,
+        voice,
+        codex_home,
+        play: true,
+        ignore_silent: false,
+        workspace: None,
+        guard_replays,
+    });
+    eprintln!("{result}");
+    result
 }
 
+/// Speak the shared attention prompt when enabled.
+/// Parameters: voice - synthesis voice; codex_home - model lookup path;
+/// project_name - project label; project_path - project folder.
+/// Returns: zero when delivered or disabled, one on playback failure.
 fn clarify(voice: &str, codex_home: &str, project_name: &str, project_path: &str) -> i32 {
+    eprintln!("voice={voice:?} codex_home={codex_home:?} project_name={project_name:?} project_path={project_path:?}");
     if wording::announcements_suppressed() || !wording::announcement_enabled("attention") {
+        eprintln!("0");
         return 0;
     }
     let text = wording::clarify_text(project_name, project_path);
-    speak_exit(&text, voice, codex_home, true, false, None)
+    let result = speak_exit(Speech {
+        text: &text,
+        voice,
+        codex_home,
+        play: true,
+        ignore_silent: false,
+        workspace: None,
+        guard_replays: false,
+    });
+    eprintln!("{result}");
+    result
 }
 
+/// Report or update whether speech is muted.
+/// Parameters: action - requested change or status; voice - confirmation voice;
+/// codex_home - model lookup path.
+/// Returns: zero on success, one on write failure, or two for an invalid action.
 fn silent(action: &str, voice: &str, codex_home: &str) -> i32 {
+    eprintln!("action={action:?} voice={voice:?} codex_home={codex_home:?}");
     if action == "status" {
         println!("{}", if settings::silent_enabled() { "on" } else { "off" });
+        eprintln!("0");
         return 0;
     }
     let target = match action {
@@ -95,11 +153,13 @@ fn silent(action: &str, voice: &str, codex_home: &str) -> i32 {
         "toggle" => !settings::silent_enabled(),
         _ => {
             eprintln!("unknown silent action: {action}");
+            eprintln!("2");
             return 2;
         }
     };
     if let Err(message) = settings::set_silent(target) {
         eprintln!("{message}");
+        eprintln!("1");
         return 1;
     }
     println!("{}", if target { "on" } else { "off" });
@@ -115,7 +175,9 @@ fn silent(action: &str, voice: &str, codex_home: &str) -> i32 {
         play: true,
         ignore_silent: true,
         workspace: None,
+        guard_replays: false,
     });
+    eprintln!("0");
     0
 }
 
@@ -169,10 +231,12 @@ fn volume(value: Option<&str>) -> i32 {
     }
 }
 
-fn speak_exit(text: &str, voice: &str, codex_home: &str, play: bool, ignore_silent: bool, workspace: Option<&str>) -> i32 {
-    if speak(Speech { text, voice, codex_home, play, ignore_silent, workspace }) {
-        0
-    } else {
-        1
-    }
+/// Convert the synthesis result into a CLI exit status.
+/// Parameters: speech - text, synthesis settings, and playback options.
+/// Returns: zero for success or one for failure.
+fn speak_exit(speech: Speech<'_>) -> i32 {
+    eprintln!("speech={speech:?}");
+    let result = if speak(speech) { 0 } else { 1 };
+    eprintln!("{result}");
+    result
 }
