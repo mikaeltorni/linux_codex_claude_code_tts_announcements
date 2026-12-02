@@ -138,15 +138,38 @@ It does not replace or symlink the `codex` or `claude` binaries.
 
 ## Using the standalone `agent-tts` CLI
 
+Run the CLI from this checkout or install it and use `agent-tts` on PATH.
+
 ```bash
-agent-tts voice --text "hello" --voice af_sky   # speak a literal line
+./scripts/agent-tts voice --text "hello" --voice af_sky
+agent-tts voice --text "hello" --voice af_sky   # say is an alias
 agent-tts announce --event start --project-name "Demo project" --voice af_sky
 agent-tts announce --event finish --project-name "Demo project" --voice af_sky
 agent-tts clarify --project-name "Demo project" --voice af_sky
-agent-tts speed 1.5                              # read/set the speed multiplier
-agent-tts volume 1000                            # read/set the volume percentage
-agent-tts silent toggle                          # mute/unmute all announcements
+agent-tts prewarm                                # synthesize a warm-up clip without playing it
+agent-tts speed                                  # read the speed multiplier
+agent-tts speed 1.5                              # set the speed multiplier
+agent-tts volume                                 # read the volume percentage
+agent-tts volume 1000                            # set the volume percentage
+agent-tts silent status                          # read the mute state
+agent-tts silent toggle                          # also accepts on and off
 ```
+
+Use `voice --no-play` to generate a clip without playing it. The source CLI
+shows command options with `./scripts/agent-tts <command> --help`.
+
+Native hooks can use the checkout directly too. For example, on a machine
+without ACC, send a Codex Stop payload to the notifier.
+
+```bash
+printf '%s\n' '{"hook_event_name":"Stop","cwd":"/projects/demo","turn_id":"turn-1"}' |
+  CODEX_AGENT_KIND=codex python3 scripts/notify_agent.py
+```
+
+The notifier uses the engine alongside it when the ACC tracker is absent.
+Installed hooks use the same path through the installed engine. If a tracker
+received a tracked turn event and returned an error, the notifier logs the
+error and leaves that turn with the tracker.
 
 Detached agents can finish simultaneously. Cache generation is locked per
 utterance and published atomically, so identical requests share one complete
@@ -157,8 +180,10 @@ arrive within one 30-second burst are coalesced at that shared playback boundary
 so competing detached hooks cannot turn the lock into a queue that repeats the
 same clip. ACC marks already-claimed lifecycle events internally with
 `ATTS_PLAYBACK_ALREADY_DEDUPED=1`, allowing independent events with the same
-wording to play while retaining the shared playback lock. Direct `voice`,
-`announce`, and `clarify` commands return nonzero when neither Kokoro nor a
+wording to play while retaining the shared playback lock. Finish messages
+with no agent, project, or model context keep the replay protection, including
+the global “All agents finished” message. Direct `voice`, `announce`, and
+`clarify` commands return nonzero when neither Kokoro nor a
 fallback can handle the message. Kokoro calls time out instead of holding a
 cache lock forever, and later runs remove abandoned temporary work directories
 after their safe age threshold.
@@ -266,8 +291,8 @@ and terminal titles, and unbounded text previously aborted the launch with
   `~/.local/share/codex-claude-tts-announcements/gpu-runtime`; set
   `ATTS_INSTALL_GPU_RUNTIME=0` while installing to keep a CPU-only setup.
 - With ACC installed, notify hooks keep its tracker/title/task-summary behavior.
-  Without its tracker executable, speech calls the installed `agent-tts` directly.
-  An installed tracker returning an error never causes duplicate fallback speech.
+  Without its tracker executable, the hook invokes the bundled `agent-tts`
+  engine directly.
 
 ## Installing Linux TTS hooks
 
