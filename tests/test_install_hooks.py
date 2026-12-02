@@ -176,12 +176,12 @@ def test_installer_writes_config_hooks_without_replacing_binaries(tmp_path):
 
 
 def test_single_hook_component_installs_core_and_only_that_hook(tmp_path):
-    """Selecting one hook must self-install the core and wire only that hook.
+    """Selecting a Claude component installs TTS core and only its managed events.
 
-    Guarantees the 'core works no matter what the user chooses' contract: a lone
-    per-hook component pulls in the engine + notify files it depends on, writes
-    only its own lifecycle event, and leaves every other runtime untouched.
+    Parameters: tmp_path - isolated installation home.
+    Returns: None.
     """
+    print(f'tmp_path={tmp_path}')
     home = tmp_path / "home"
     home.mkdir()
     seed_installed_providers(home, "claude")
@@ -209,10 +209,11 @@ def test_single_hook_component_installs_core_and_only_that_hook(tmp_path):
     # Core auto-installed despite engine/hook_files not being selected.
     assert (install_root / "scripts/notify_agent.py").is_file()
     assert (home / ".local/bin/agent-tts").exists()
-    # Only the requested Claude event is registered; no Codex config is created.
+    # The completion component owns both successful and failed Claude turns.
     settings = json.loads(claude_settings.read_text(encoding="utf-8"))
-    assert list(settings["hooks"].keys()) == ["Stop"]
+    assert set(settings["hooks"]) == {"Stop", "StopFailure"}
     assert not codex_config.exists()
+    print(None)
 
 
 def test_codex_hooks_migrate_every_existing_account_home(tmp_path):
