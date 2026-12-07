@@ -1168,8 +1168,11 @@ def kokoro_launcher():
     print('parameters=none', file=sys.stderr)
     installed = Path(__file__).resolve().parents[2] / 'speech-runtime/bin/kokoro-tts'
     uvx = resolve_uvx()
+    # Legacy uvx fallback pins the package to an immutable version
+    # (kokoro-tts==2.3.2, published 2026-08-22); never leave --from unpinned,
+    # since uvx would otherwise track whatever `latest` resolves to.
     result = [str(installed)] if installed.is_file() else (
-        [uvx, '--python', '3.12', '--from', 'kokoro-tts', 'kokoro-tts'] if uvx else [])
+        [uvx, '--python', '3.12', '--from', 'kokoro-tts==2.3.2', 'kokoro-tts'] if uvx else [])
     print(result, file=sys.stderr)
     return result
 
