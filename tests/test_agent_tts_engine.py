@@ -328,6 +328,18 @@ def test_cuda_missing_output_retries_kokoro_once_on_cpu(
     assert "ONNX_PROVIDER" not in calls[1][1]
 
 
+def test_kokoro_launcher_uvx_fallback_is_pinned_to_immutable_version(engine, monkeypatch):
+    """The legacy uvx fallback must pin kokoro-tts==2.3.2, never track latest."""
+    monkeypatch.setattr(engine, "resolve_uvx", lambda: "/usr/bin/uvx")
+    launcher = engine.kokoro_launcher()
+    assert launcher == [
+        "/usr/bin/uvx", "--python", "3.12", "--from", "kokoro-tts==2.3.2", "kokoro-tts",
+    ], launcher
+    source = (ROOT / "lib" / "agent_tts" / "engine.py").read_text(encoding="utf-8")
+    assert "'--from', 'kokoro-tts==2.3.2'" in source
+    assert "'--from', 'kokoro-tts']" not in source
+
+
 def test_workspace_suffix_disabled(engine):
     """ATTS_ANNOUNCE_WORKSPACE=0 (set by the fixture) returns text unchanged."""
     assert engine.with_workspace_suffix("Project X started") == "Project X started"
