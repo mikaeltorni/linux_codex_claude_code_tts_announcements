@@ -479,8 +479,8 @@ The legacy `AGENT_COMMAND_CENTER_INSTALL_TTS_ANNOUNCEMENTS=1` install-time
 opt-in uses the same path.
 
 ```bash
-bash ~/projects/agent_command_center/install.sh --select tts_announcements
-bash ~/projects/agent_command_center/install.sh --configure-component tts_announcements
+bash ~/projects/linux_agent_command_center/install.sh --select tts_announcements
+bash ~/projects/linux_agent_command_center/install.sh --configure-component tts_announcements
 ```
 
 When enabled, ACC runs the installed reconciler after every new Codex account
