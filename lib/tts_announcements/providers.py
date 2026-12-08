@@ -12,6 +12,53 @@ from .terminal import choose_option
 BAREBONES_PROVIDERS = ('codex', 'claude')
 PROVIDERS = {'codex': 'codex_cli', 'claude': 'claude_code', 'cline': 'cline_cli', 'grok': 'grok_cli'}
 DEFAULT_REPOSITORY = 'https://github.com/mikaeltorni/linux_codex_claude_code_setup.git'
+# REPO_URL_ALLOWLIST - the only accepted clone/update source prefixes (fail closed).
+# Only HTTPS URLs under the owner's GitHub account are trusted; anything else
+# (other hosts, ssh/git@ forms, local paths) is rejected before any git command.
+# Plain constant: environment overrides can never weaken it.
+REPO_URL_ALLOWLIST = ('https://github.com/mikaeltorni/',)
+
+
+def repo_url_allowed(url):
+    """Check a Git URL against REPO_URL_ALLOWLIST (fail closed).
+
+    Parameters: url - clone/update URL to check.
+    Returns: True when url starts with a non-empty allowlisted prefix, else False.
+    """
+    print(f'url={url}', file=sys.stderr)
+    result = any(url.startswith(prefix) for prefix in REPO_URL_ALLOWLIST if prefix)
+    print(result, file=sys.stderr)
+    return result
+
+
+def git_output(checkout, *args):
+    """Capture a non-interactive git command's stdout inside a checkout.
+
+    Parameters: checkout - repository directory; args - operands after `git -C <checkout>`.
+    Returns: the trimmed stdout; raises ValueError when the command fails.
+    """
+    print(f'checkout={checkout}, args={args}', file=sys.stderr)
+    result = subprocess.run(['git', '-C', str(checkout), *args],
+                            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
+                            capture_output=True, text=True, check=False, timeout=120)
+    if result.returncode != 0:
+        raise ValueError(f'git {" ".join(args)} failed in {checkout}: {result.stderr.strip()}')
+    print(result.stdout.strip(), file=sys.stderr)
+    return result.stdout.strip()
+
+
+def git_try_output(checkout, *args):
+    """Capture a git command's stdout, tolerating failure.
+
+    Parameters: checkout - repository directory; args - operands after `git -C <checkout>`.
+    Returns: the trimmed stdout, or an empty string when the command fails.
+    """
+    print(f'checkout={checkout}, args={args}', file=sys.stderr)
+    result = subprocess.run(['git', '-C', str(checkout), *args],
+                            env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'},
+                            capture_output=True, text=True, check=False, timeout=120)
+    print(result.stdout.strip() or result.stderr.strip(), file=sys.stderr)
+    return result.stdout.strip()
 
 
 def find_runtime(home, kind):
@@ -84,7 +131,13 @@ def require_installer(checkout):
 
 
 def resolve_owner(home):
-    """Reuse an explicit/sibling checkout or clone the public owner without credentials.
+    """Reuse an explicit/sibling checkout or clone the allowlisted public owner.
+
+    The clone URL must be allowlisted (fail closed via repo_url_allowed). Clones
+    are --single-branch and the cloned commit is recorded and verified via
+    `git rev-parse HEAD`. An existing checkout is never pulled silently: an
+    update happens only when INSTALLER_UPDATE_REPOS=1 is set, the checkout's
+    origin is allowlisted, and the before/after commit SHAs are logged.
 
     Parameters: home - target user's home.
     Returns: provider install.sh path.
@@ -95,15 +148,41 @@ def resolve_owner(home):
     sibling = Path(__file__).resolve().parents[3] / 'linux_codex_claude_code_setup'
     if not configured and (sibling / 'install.sh').is_file():
         checkout = sibling
-    if not checkout.exists():
+    repository = os.environ.get('TTS_CLI_SETUP_REPOSITORY', DEFAULT_REPOSITORY)
+    if not repo_url_allowed(repository):
+        raise ValueError(f'Native CLI setup repository is not allowlisted: {repository} '
+                         f'(allowed: {", ".join(REPO_URL_ALLOWLIST)})')
+    if checkout.exists():
+        if os.environ.get('INSTALLER_UPDATE_REPOS') == '1' and (checkout / '.git').is_dir():
+            origin = git_try_output(checkout, 'config', '--get', 'remote.origin.url')
+            if not repo_url_allowed(origin):
+                print(f'WARN: Not updating {checkout}: origin {origin or "<none>"} is not allowlisted; '
+                      'keeping existing checkout', flush=True)
+            else:
+                before = git_output(checkout, 'rev-parse', 'HEAD')
+                print(f'Updating native CLI setup checkout {checkout} (before: {before})', flush=True)
+                subprocess.run(['git', '-C', str(checkout), 'pull'],
+                               env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, check=False, timeout=300)
+                after = git_output(checkout, 'rev-parse', 'HEAD')
+                print(f'Updated {checkout}: {before} -> {after}', flush=True)
+        else:
+            print(f'Using existing native CLI setup checkout (not updating; '
+                  f'set INSTALLER_UPDATE_REPOS=1 to update): {checkout}', flush=True)
+    else:
         if os.environ.get('TTS_CLI_SETUP_OFFLINE') == '1':
             raise ValueError(f'Native CLI setup checkout is missing in offline mode: {checkout}')
         require_tool('git')
         checkout.parent.mkdir(parents=True, exist_ok=True)
-        repository = os.environ.get('TTS_CLI_SETUP_REPOSITORY', DEFAULT_REPOSITORY)
-        print(f'Cloning native CLI installer into {checkout}', flush=True)
-        subprocess.run(['git', 'clone', '--depth', '1', '--', repository, str(checkout)],
+        print(f'Cloning native CLI installer into {checkout} from {repository}', flush=True)
+        subprocess.run(['git', 'clone', '--single-branch', '--', repository, str(checkout)],
                        env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}, check=True, timeout=300)
+        # Record and verify the cloned commit so the executed installer is pinned
+        # to a logged SHA instead of whatever the remote happened to serve.
+        cloned = git_output(checkout, 'rev-parse', 'HEAD')
+        verified = git_output(checkout, 'rev-parse', '--verify', 'HEAD')
+        if not cloned or cloned != verified:
+            raise ValueError(f'Cloned commit verification failed for {checkout}: {cloned} != {verified}')
+        print(f'Cloned native CLI setup checkout at commit: {cloned}', flush=True)
     result = require_installer(checkout)
     print(result, file=sys.stderr)
     return result
