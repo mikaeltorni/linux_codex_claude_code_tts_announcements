@@ -11,7 +11,7 @@ installed independently. [CLI setup owner](https://github.com/mikaeltorni/linux_
 [![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/graphs/commit-activity)
 [![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_codex_claude_code_tts_announcements)](https://github.com/mikaeltorni/linux_codex_claude_code_tts_announcements/issues)
 
-Linux Codex/Claude Code TTS Announcements is a Linux TTS hook engine that speaks lifecycle updates for developers using coding agents.
+Linux Codex and Claude Code TTS Announcements uses local Kokoro speech to announce coding-agent events from Codex, Claude Code, Cline, and Grok on Linux.
 
 Use the standalone `agent-tts` CLI for Linux speech playback, or enable hooks for coding-agent events.
 
