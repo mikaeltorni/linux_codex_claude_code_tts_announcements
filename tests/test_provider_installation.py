@@ -258,25 +258,81 @@ def test_failed_prerequisite_blocks_its_hooks(tmp_path):
 def test_fresh_provider_checkout_can_be_fetched_or_kept_offline(tmp_path):
     """Fetch a missing provider checkout only when checkout fetching is enabled.
 
+    The fetch is hardened: the repository URL must be allowlisted, the clone is
+    --single-branch (no --depth), and the cloned commit is rev-parse verified.
+
     Parameters: tmp_path - isolated installation and Git repository root.
     Returns: None.
     """
     print(f'tmp_path={tmp_path}')
     home, seed, checkout = tmp_path/'home', tmp_path/'seed', tmp_path/'projects/owner'
+    tools = tmp_path/'tools'
     prepare_owner(home, seed)
-    subprocess.run(['git', 'init', '-q', str(seed)], check=True)
-    subprocess.run(['git', '-C', str(seed), 'add', 'install.sh'], check=True)
-    subprocess.run(['git', '-C', str(seed), '-c', 'user.name=Test',
-                    '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Fixture'], check=True)
-    env = {'HOME': str(home), 'TTS_TARGET_HOME': str(home), 'PATH': '/usr/bin:/bin',
-           'TTS_SKIP_SYSTEMD': '1', 'ATTS_INSTALL_GPU_RUNTIME': '0',
-           'TTS_CLI_SETUP_DIR': str(checkout), 'TTS_CLI_SETUP_REPOSITORY': seed.as_uri()}
+    tools.mkdir()
+    git_log = tmp_path/'git-calls'
+    repository = 'https://github.com/mikaeltorni/linux_codex_claude_code_setup.git'
+    (tools/'git').write_text(f'''#!/bin/bash
+set -eu
+printf '%s\\n' "$*" >> "{git_log}"
+case "$1" in
+  clone)
+    test "$2" = "--single-branch" || {{ echo "clone without --single-branch: $*" >&2; exit 1; }}
+    test "$3" = "--" || {{ echo "clone without -- separator: $*" >&2; exit 1; }}
+    mkdir -p "$5/.git"
+    cp "{seed}/install.sh" "$5/install.sh"
+    ;;
+  -C)
+    case "$3" in
+      rev-parse) printf 'cafe1234\\n' ;;
+      config) printf '%s\\n' "$GIT_TEST_ORIGIN" ;;
+      *) : ;;
+    esac
+    ;;
+esac
+''')
+    (tools/'git').chmod(0o755)
+    env = {'HOME': str(home), 'TTS_TARGET_HOME': str(home), 'PATH': f'{tools}:/usr/bin:/bin',
+           'TTS_SKIP_SYSTEMD': '1', 'ATTS_INSTALL_GPU_RUNTIME': '0', 'GIT_TEST_ORIGIN': repository,
+           'TTS_CLI_SETUP_DIR': str(checkout), 'TTS_CLI_SETUP_REPOSITORY': repository}
     argv = ['bash', str(ROOT/'install.sh'), '--select', 'codex_notify']
     result = subprocess.run(argv, env=dict(env, TTS_CLI_SETUP_OFFLINE='1'), text=True,
                             capture_output=True, timeout=20)
     assert result.returncode != 0 and 'missing in offline mode' in result.stderr, result.stderr
     assert not checkout.exists() and not (home/'.codex').exists()
+    assert not git_log.exists()
     result = subprocess.run(argv, env=env, text=True, capture_output=True, timeout=20)
     assert result.returncode == 0, result.stderr
     assert (checkout/'.git').is_dir() and (home/'.codex/hooks.json').is_file()
+    calls = git_log.read_text()
+    assert f'clone --single-branch -- {repository} {checkout}' in calls, calls
+    assert '--depth' not in calls, calls
+    assert 'rev-parse HEAD' in calls and 'rev-parse --verify HEAD' in calls, calls
+    assert 'at commit: cafe1234' in result.stderr + result.stdout, result.stderr
+    print(None)
+
+
+def test_non_allowlisted_provider_repository_is_rejected_before_git(tmp_path):
+    """A non-allowlisted TTS_CLI_SETUP_REPOSITORY fails closed without any git call.
+
+    Parameters: tmp_path - isolated installation root.
+    Returns: None.
+    """
+    print(f'tmp_path={tmp_path}')
+    home, checkout = tmp_path/'home', tmp_path/'projects/owner'
+    tools = tmp_path/'tools'
+    git_log = tmp_path/'git-calls'
+    home.mkdir()
+    tools.mkdir()
+    (tools/'git').write_text(f'#!/bin/bash\nprintf \'%s\\n\' "$*" >> "{git_log}"\nexit 1\n')
+    (tools/'git').chmod(0o755)
+    env = {'HOME': str(home), 'TTS_TARGET_HOME': str(home), 'PATH': f'{tools}:/usr/bin:/bin',
+           'TTS_SKIP_SYSTEMD': '1', 'ATTS_INSTALL_GPU_RUNTIME': '0',
+           'TTS_CLI_SETUP_DIR': str(checkout),
+           'TTS_CLI_SETUP_REPOSITORY': 'https://example.invalid/evil.git'}
+    result = subprocess.run(['bash', str(ROOT/'install.sh'), '--select', 'codex_notify'],
+                            env=env, text=True, capture_output=True, timeout=20)
+    assert result.returncode != 0, result.stdout
+    assert 'not allowlisted' in result.stderr, result.stderr
+    assert not checkout.exists()
+    assert not git_log.exists()
     print(None)
