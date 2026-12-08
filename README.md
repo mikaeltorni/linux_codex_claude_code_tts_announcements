@@ -33,7 +33,9 @@ Its standalone **`agent-tts`** engine and notify hooks support **Codex**, **Clau
 
 ![Flow diagram showing Codex CLI, Claude Code, Cline, and Grok events passing through agent-tts and Kokoro to Linux audio playback.](docs/social-card.png)
 
-Part of `installation_scripts`. The Python speech engine is largely portable, but the audio playback backend is Linux-specific; Windows and macOS playback are untested.
+The component menu uses the [shared Bash installer framework](https://github.com/mikaeltorni/linux_installation_scripts_functions).
+The Python speech engine is largely portable. Its audio playback backend is
+Linux-specific, and playback on Windows and macOS is untested.
 
 **Contents:** [Quick start](#quick-start) · [Features](#linux-tts-features-for-coding-agents) · [Configuration](#configuration-linux-tts-voices-and-playback) · [Installation](#installing-linux-tts-hooks) · [Troubleshooting](#troubleshooting-linux-tts-playback) · [FAQ](#frequently-asked-questions-about-linux-tts-hooks) · [Contributing](#contributing) · [License](#license-and-disclaimer)
 
